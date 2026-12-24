@@ -35,6 +35,8 @@ void registerVertexBuiltins(Runner& rt);
 void registerSpriteBuiltins(Runner& rt);
 void registerAnimCurveBuiltins(Runner& rt);
 void registerSequenceBuiltins(Runner& rt);
+// After VM::init(): the variable ids of the sequence structs' members.
+void initSequenceNames(Runner& rt);
 // AnimCurveLib, for sequences: a curve struct for curve data (embedded in a keyframe), a curve
 // given as struct or asset id (undefined if none), and a channel's sample points (x 0..1, value)
 // as the runner evaluates them.

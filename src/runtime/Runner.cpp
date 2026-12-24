@@ -808,6 +808,7 @@ void Runner::prepare() {
     prepared_ = true;
     registerAllBuiltins(*this);
     vm.init();
+    initSequenceNames(*this);
 }
 
 bool Runner::printCompatibilityReport() {

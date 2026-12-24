@@ -78,7 +78,7 @@ struct Ids {
         event_step, event_step_begin, event_step_end, event_broadcast_message, particleSystemIndex;
 };
 Ids ids;
-void initIds(Runner& rt) {
+void initIds(Runner& rt) {  // needs the game's variable table (VM::init)
     auto v = [&](const char* n) { return rt.vm.varIdForName(n); };
     ids = {v("name"), v("loopmode"), v("playbackSpeed"), v("playbackSpeedType"), v("length"), v("volume"),
            v("xorigin"), v("yorigin"), v("tracks"), v("messageEventKeyframes"), v("momentKeyframes"), v("type"),
@@ -1474,9 +1474,10 @@ GMFN(sequence_instance_override_object) {  // (sequence instance, object, instan
     return Value();
 }
 
+void initSequenceNames(Runner& rt) { initIds(rt); }
+
 void registerSequenceBuiltins(Runner& rt) {
     gRt = &rt;
-    initIds(rt);
     GMREG(layer_sequence_create); GMREG(layer_sequence_destroy); GMREG(layer_sequence_exists);
     GMREG(layer_sequence_get_instance); GMREG(layer_sequence_get_sequence); GMREG(layer_sequence_get_length);
     GMREG(layer_sequence_headpos); GMREG(layer_sequence_get_headpos); GMREG(layer_sequence_headdir);

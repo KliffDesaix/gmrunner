@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -33,6 +34,8 @@ void VM::init() {
     localPool_.reset(new Value[kLocalPoolSize]);
     compiled_.assign(dw.code.size(), CompiledCode());
 
+    // An id handed out before the game's own are known would collide with one of them.
+    if (!varIdByName_.empty()) throw std::logic_error("varIdForName called before VM::init");
     strings_.reserve(dw.strings.size());
     for (auto s : dw.strings) strings_.emplace_back(s);
 
