@@ -54,9 +54,17 @@ void debugCommands(Runner& rt, const DataWin& dw, const RunOptions& opt, long fr
         if (dot == std::string::npos || eq == std::string::npos || eq < dot) continue;
         std::string owner = spec.substr(0, dot), var = spec.substr(dot + 1, eq - dot - 1);
         Value v(atof(spec.c_str() + eq + 1));
+        long index = -1;  // global.NAME[INDEX]
+        if (size_t br = var.find('['); br != std::string::npos) {
+            index = atol(var.c_str() + br + 1);
+            var.resize(br);
+        }
         int32_t id = rt.vm.varIdForName(var);
         if (owner == "global") {
-            rt.vm.globalVar(id) = v;
+            Value& g = rt.vm.globalVar(id);
+            if (index < 0) g = v;
+            else if (g.arr()) g.arr()->set(index, v);
+            else fprintf(stderr, "--set: global.%s is not an array\n", var.c_str());
             continue;
         }
         int32_t o = objectNamed(dw, owner);

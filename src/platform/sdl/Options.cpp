@@ -142,7 +142,7 @@ bool parseArgs(int argc, char** argv, RunOptions& opt, std::vector<std::string>&
                    "                [--input F:KEY:down|up,...] [--scale N] [--linear] [--rotate 90]\n"
                    "                [--save-dir DIR] [--picker GAMES_DIR] [--touch-controls] [--map [p2_]BUTTON=TARGETS]\n"
                    "       gmrunner [game dir] --check     report whether a game is likely to run\n"
-                   "debugging: --goto ROOM@F, --create OBJECT|SEQUENCE[:x:y]@F, --set OBJECT.VAR=N@F, --set global.VAR=N@F,\n"
+                   "debugging: --goto ROOM@F, --create OBJECT|SEQUENCE[:x:y]@F, --set OBJECT.VAR=N@F, --set global.VAR[I]=N@F,\n"
                    "           --count OBJECT[,OBJECT...]@F or all@F; --press/--input take PAD0..PAD15 for pad buttons\n"
                    "           (P2PAD0..P4PAD15: players 2-4), LMB/RMB/MMB for mouse buttons, F:AT:X;Y to move the mouse and F:LS:X;Y / F:RS:X;Y for sticks\n"
                    "\ngmRunner is free software under the GNU GPL version 3 or later, with NO WARRANTY.\n"
