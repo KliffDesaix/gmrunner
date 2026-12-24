@@ -5,4 +5,4 @@ contact_links:
     about: Setting gmRunner up, which games to try, feature ideas.
   - name: Security problem
     url: https://github.com/KliffDesaix/gmrunner/security/advisories/new
-    about: Report it privately (see SECURITY.md), not as an issue.
+    about: Report it privately (see .github/SECURITY.md), not as an issue.

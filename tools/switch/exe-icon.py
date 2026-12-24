@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract the largest icon from a Windows .exe as a single-image .ico file.
 
-    tools/exe-icon.py Game.exe out.ico
+    tools/switch/exe-icon.py Game.exe out.ico
 
 Only reads the PE resource table (RT_GROUP_ICON / RT_ICON); nothing is executed.
 Exit status 1 when the file has no icon.

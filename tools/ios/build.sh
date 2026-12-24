@@ -7,7 +7,7 @@
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 kind="${1:-device}"
-if [ "$kind" = simulator ]; then sdk=iphonesimulator; build="$root/build-ios-sim"; else sdk=iphoneos; build="$root/build-ios"; fi
+if [ "$kind" = simulator ]; then sdk=iphonesimulator; build="$root/build/ios-sim"; else sdk=iphoneos; build="$root/build/ios"; fi
 cmake -S "$root" -B "$build" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=$sdk >/dev/null
 xcodebuild -project "$build/gmrunner.xcodeproj" -target gmrunner -configuration Release -sdk $sdk \

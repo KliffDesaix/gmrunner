@@ -75,7 +75,7 @@ tools/ios/build.sh simulator   # dist/ios/simulator/gmRunner.app for the iOS Sim
 ```
 
 Install the `.ipa` with SideStore or AltStore, which sign it with your Apple ID. To build and run
-from Xcode instead, open `build-ios/gmrunner.xcodeproj` (created by the script) and set your team
+from Xcode instead, open `build/ios/gmrunner.xcodeproj` (created by the script) and set your team
 under Signing.
 
 Games go in the app's folder in the **Files** app: On My iPhone (or iPad) > **gmRunner** >

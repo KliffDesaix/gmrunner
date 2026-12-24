@@ -197,7 +197,7 @@ endif()
 
 # The SDL2 host. GMR_TARGET picks what it is built for: desktop (a window; the default) or
 # handheld (Linux handhelds through PortMaster: fullscreen OpenGL ES, Start + Select quits; see
-# tools/portmaster/). The Switch build uses Makefile.switch; iOS and Android are above.
+# tools/portmaster/). The Switch build uses switch/Makefile; iOS and Android are above.
 set(GMR_TARGET desktop CACHE STRING "desktop or handheld")
 add_executable(gmrunner ${HOST_SOURCES} src/platform/sdl/TargetDesktop.cpp src/platform/sdl/TargetHandheld.cpp)
 target_link_libraries(gmrunner PRIVATE gmcore ${SDL2_TARGET} ${CMAKE_DL_LIBS})  # dlsym: newer SDL functions

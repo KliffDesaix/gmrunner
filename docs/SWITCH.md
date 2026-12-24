@@ -25,15 +25,15 @@ texture pages; the built-in one handles all of them, randomised blocks included.
 Build from the repository root:
 
 ```bash
-make -f Makefile.switch
+make -f switch/Makefile
 ```
 
-This produces `gmrunner.nro`.
+This produces `build/switch/gmrunner.nro`.
 
 Without a local devkitPro install you can use the official Docker image:
 
 ```bash
-docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 make -f Makefile.switch
+docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 make -f switch/Makefile
 ```
 
 ### The game list (Borealis)
@@ -45,11 +45,11 @@ console's look. Build it before `make`; the Makefile links it in when it is ther
 ```bash
 git clone --depth 1 https://github.com/xfangfang/borealis third_party/borealis
 docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
-    sh -c "tools/switch/build-launcher.sh && make -f Makefile.switch"
+    sh -c "tools/switch/build-launcher.sh && make -f switch/Makefile"
 ```
 
 Without it, a plain text list is used instead. The same list can be previewed on a desktop:
-`cmake -S switch/launcher -B build-launcher -DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON` (Borealis's
+`cmake -S switch/launcher -B build/launcher-desktop -DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON` (Borealis's
 `lib/extern/SDL` must then hold SDL2's source).
 
 ## 2. Put it on the SD card
@@ -81,19 +81,20 @@ The runner looks for a game in this order:
 Optional: copy `switch/hbmenu-fileassoc.cfg` to `sdmc:/config/nx-hbmenu/fileassoc/gmrunner.cfg`
 so hbmenu can open `data.win` files directly with gmrunner.
 
-`tools/make-sdcard.sh` assembles all of this for you:
+`tools/switch/make-sdcard.sh` assembles all of this for you:
 
 ```bash
-tools/make-sdcard.sh "/path/to/My Game" MyGame
+tools/switch/make-sdcard.sh "/path/to/My Game" MyGame
 ```
 
 It writes `dist/sdcard/` (the .nro, the game without its .exe/.dll, and the hbmenu file
-association). Copy the contents of `dist/sdcard/` to the root of the SD card.
+association). Copy the contents of `dist/sdcard/` to the root of the SD card. Run it
+once per game: each is added next to the ones already there.
 
 When Docker and macOS `sips` are available it also builds a per-game NRO,
 `sdmc:/switch/gmrunner/<Name>.nro`, with the game's title and the icon from its `.exe`. It
 shows up as its own entry in the Homebrew Menu and starts that game directly (no picker).
-`tools/make-game-nro.sh` builds one on its own and takes `--icon`, `--author` and `--bg`. The
+`tools/switch/make-game-nro.sh` builds one on its own and takes `--icon`, `--author` and `--bg`. The
 NRO holds no game files: the game stays a folder on the SD card, copied from your own copy.
 
 Each user profile on the console has its own saves, in

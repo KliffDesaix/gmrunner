@@ -1,26 +1,24 @@
+# What the builds make: build/ (desktop, and one folder per platform inside it), and dist/ (packages)
 build/
-build-switch/
-build-portmaster/
-gmrunner.elf
-gmrunner.nacp
-gmrunner.nro
 dist/
-*.win
-*.ogg
-games/
-.DS_Store
-GameMaker-HTML5/
-build-asan/
-third_party/SDL2/
-android/local.properties
 android/.gradle/
 android/build/
 android/app/build/
 android/app/.cxx/
+android/local.properties
+
+# Checked out by hand (docs/SWITCH.md, docs/MOBILE.md, CONTRIBUTING.md)
+third_party/SDL2/
 third_party/borealis/
-build-ios/
-build-ios-sim/
-build-switch-launcher/
-build-launcher-desktop/
-build-launcher-desktop.log
+GameMaker-HTML5/
+
+# Never committed: games and local modules
+games/
+*.win
+*.ogg
 private/
+
+# macOS and editor leftovers
+.DS_Store
+.cache/
+.!*

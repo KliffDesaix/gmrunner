@@ -1,5 +1,5 @@
 # The Switch game list (Launcher.cpp) and Borealis, built into two static libraries that
-# Makefile.switch links into gmrunner.nro. Run through tools/switch/build-launcher.sh.
+# switch/Makefile links into gmrunner.nro. Run through tools/switch/build-launcher.sh.
 cmake_minimum_required(VERSION 3.13)
 set(BOREALIS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/borealis)
 set(BOREALIS_LIBRARY ${BOREALIS_DIR}/library)
@@ -12,7 +12,7 @@ add_library(gmrlauncher STATIC Launcher.cpp)
 target_link_libraries(gmrlauncher PUBLIC borealis)
 
 # Desktop preview (cmake -DPLATFORM_DESKTOP=ON -DUSE_SDL2=ON): the same list in a window, to see
-# changes without a console: build/gmrlauncher-preview <games folder>.
+# changes without a console: build/launcher-desktop/gmrlauncher-preview <games folder>.
 if(PLATFORM_DESKTOP)
   add_executable(gmrlauncher-preview preview.cpp)
   target_link_libraries(gmrlauncher-preview PRIVATE gmrlauncher)

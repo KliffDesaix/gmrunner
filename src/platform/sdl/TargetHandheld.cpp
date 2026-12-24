@@ -1,7 +1,7 @@
 // Linux handheld target (PortMaster: ArkOS, ROCKNIX, muOS, Knulli and others). Fullscreen
 // OpenGL ES 2 at the panel's resolution, controllers through SDL (PortMaster sets
 // SDL_GAMECONTROLLERCONFIG for the device), Start + Select to quit. The launcher script names
-// the game folder and the save folder (tools/make-portmaster.sh writes it).
+// the game folder and the save folder (tools/portmaster/make-port.sh writes it).
 #ifdef GMR_HANDHELD
 
 #include <unistd.h>

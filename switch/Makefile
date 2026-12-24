@@ -3,9 +3,9 @@
 #
 #   dkp-pacman -S switch-dev switch-sdl2 switch-mesa switch-libdrm_nouveau
 #   dkp-pacman -S switch-ffmpeg   (optional: video playback)
-#   make -f Makefile.switch
+#   make -f switch/Makefile      (from the repository's root)
 #
-# Produces gmrunner.nro. To bundle a game into the .nro, copy its files to
+# Produces build/switch/gmrunner.nro. To bundle a game into the .nro, copy its files to
 # switch/romfs/game/ before building; otherwise the runner loads games from
 # sdmc:/switch/gmrunner/games/<name>/ (see docs/SWITCH.md).
 #---------------------------------------------------------------------------------
@@ -16,10 +16,13 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
+ifeq ($(wildcard $(TOPDIR)/switch/Makefile),)
+$(error Run this from the repository's root: make -f switch/Makefile)
+endif
 include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET      := gmrunner
-BUILD       := build-switch
+BUILD       := build/switch
 SOURCES     := src/data src/vm src/render src/runtime src/runtime/lib src/platform/sdl src/util
 DATA        :=
 INCLUDES    := src third_party
@@ -62,7 +65,7 @@ endif
 # The game list in the console's own look (Borealis), when tools/switch/build-launcher.sh has
 # built it: linked in, its resources packed as the NRO's romfs. Without it the runner falls back
 # to a text-console list.
-LAUNCHER := build-switch-launcher
+LAUNCHER := build/switch-launcher
 ifneq ($(wildcard $(TOPDIR)/$(LAUNCHER)/libgmrlauncher.a),)
 CFLAGS += -DGMR_SWITCH_LAUNCHER
 LAUNCHER_LIBS := -L$(TOPDIR)/$(LAUNCHER) -L$(TOPDIR)/$(LAUNCHER)/borealis -L$(TOPDIR)/$(LAUNCHER)/borealis/lib/extern/fmt \
@@ -84,10 +87,10 @@ LIBS     := $(LAUNCHER_LIBS) $(FFMPEG_LIBS) $(BZ2_LIBS) $(shell $(PORTLIBS)/bin/
 LIBDIRS  := $(PORTLIBS) $(LIBNX)
 
 #---------------------------------------------------------------------------------
-ifneq ($(BUILD),$(notdir $(CURDIR)))
+ifneq ($(TOPDIR)/$(BUILD),$(CURDIR))
 #---------------------------------------------------------------------------------
 
-export OUTPUT   := $(CURDIR)/$(TARGET)
+export OUTPUT   := $(CURDIR)/$(BUILD)/$(TARGET)
 export TOPDIR   := $(CURDIR)
 export VPATH    := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) $(foreach dir,$(DATA),$(CURDIR)/$(dir))
 export DEPSDIR  := $(CURDIR)/$(BUILD)
@@ -115,7 +118,7 @@ else
 	export APP_ICON := $(LIBNX)/default_icon.jpg
 endif
 
-export NROFLAGS += --icon=$(APP_ICON) --nacp=$(CURDIR)/$(TARGET).nacp
+export NROFLAGS += --icon=$(APP_ICON) --nacp=$(OUTPUT).nacp
 ifneq ($(ROMFS),)
 	export NROFLAGS += --romfsdir=$(CURDIR)/$(ROMFS)
 endif
@@ -126,11 +129,11 @@ all: $(BUILD)
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.switch
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/switch/Makefile
 
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+	@rm -fr $(BUILD)
 
 #---------------------------------------------------------------------------------
 else

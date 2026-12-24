@@ -2,7 +2,7 @@
 # Builds a per-game NRO: the runner with the game's own title and icon that starts that game
 # directly (no picker). Point a home-menu forwarder at it, or launch it from the Homebrew Menu.
 #
-#   tools/make-game-nro.sh "/path/to/game folder" ["Title"] [options]
+#   tools/switch/make-game-nro.sh "/path/to/game folder" ["Title"] [options]
 #     --icon FILE     icon image (png/jpg/ico/bmp); default: the icon inside the game's .exe
 #     --author TEXT   publisher shown on the Switch (default: gmRunner)
 #     --bg RRGGBB     background behind transparent icon pixels (default: ffffff)
@@ -14,7 +14,7 @@
 # on the SD card that the player copies from their own copy.
 # Writes <out>/switch/gmrunner/<Name>.nro and <out's parent>/forwarders/<Name>.jpg (the icon, for the
 # forwarder tool). The game itself goes in <out>/switch/gmrunner/games/<folder name>/
-# (tools/make-sdcard.sh copies it there). Needs Docker (devkitpro/devkita64) and macOS `sips`.
+# (tools/switch/make-sdcard.sh copies it there). Needs Docker (devkitpro/devkita64) and macOS `sips`.
 set -eu
 game="${1:?usage: make-game-nro.sh <game dir> [title] [--icon f] [--author a] [--bg rrggbb] [--folder name] [--out dir]}"
 shift
@@ -32,8 +32,8 @@ while [ $# -gt 0 ]; do
         *) echo "unknown option $1" >&2; exit 1 ;;
     esac
 done
-root="$(cd "$(dirname "$0")/.." && pwd)"
-[ -f "$root/gmrunner.elf" ] || { echo "build the Switch runner first: make -f Makefile.switch" >&2; exit 1; }
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+[ -f "$root/build/switch/gmrunner.elf" ] || { echo "build the Switch runner first: make -f switch/Makefile" >&2; exit 1; }
 command -v sips >/dev/null || { echo "needs macOS sips for the icon conversion" >&2; exit 1; }
 name="$(printf '%s' "$title" | tr -cd 'A-Za-z0-9')"
 [ -n "$name" ] || name="Game"
@@ -44,7 +44,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Icon: given file, else the game's .exe icon, else the runner's own.
 if [ -z "$icon" ]; then
     for exe in "$game"/*.exe; do
-        [ -f "$exe" ] && python3 "$root/tools/exe-icon.py" "$exe" "$tmp/game.ico" 2>/dev/null && icon="$tmp/game.ico" && break
+        [ -f "$exe" ] && python3 "$root/tools/switch/exe-icon.py" "$exe" "$tmp/game.ico" 2>/dev/null && icon="$tmp/game.ico" && break
     done
 fi
 [ -n "$icon" ] || icon="$root/switch/icon.png"
@@ -88,9 +88,9 @@ sips -s format jpeg -s formatOptions 90 "$tmp/icon.bmp" --out "$tmp/icon.jpg" >/
 
 mkdir -p "$tmp/romfs"
 # The game list's resources and the third-party licenses, as in gmrunner.nro (when built).
-[ -d "$root/build-switch-launcher/romfs" ] && cp -R "$root/build-switch-launcher/romfs/." "$tmp/romfs/"
+[ -d "$root/build/switch-launcher/romfs" ] && cp -R "$root/build/switch-launcher/romfs/." "$tmp/romfs/"
 printf '%s\n' "$folder" > "$tmp/romfs/game.txt"
-cp "$root/gmrunner.elf" "$tmp/"
+cp "$root/build/switch/gmrunner.elf" "$tmp/"
 docker run --rm --platform linux/amd64 -v "$tmp":/w -w /w devkitpro/devkita64 sh -c \
     "\$DEVKITPRO/tools/bin/nacptool --create \"$title\" \"$author\" \"1.0.0\" game.nacp >/dev/null &&
      \$DEVKITPRO/tools/bin/elf2nro gmrunner.elf game.nro --icon=icon.jpg --nacp=game.nacp --romfsdir=romfs >/dev/null"

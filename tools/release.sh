@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
 done
 version="$(tr -d ' \n' < VERSION)"
 want() { case " $only " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
-export GMR_PRIVATE="$private"  # read by CMake, Makefile.switch and the Docker builds
+export GMR_PRIVATE="$private"  # read by CMake, switch/Makefile and the Docker builds
 
 # Release builds come from committed source only, so the source archive matches them.
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -58,8 +58,8 @@ if want switch; then
     docker_up
     echo "== Switch"
     docker run --rm -e GMR_PRIVATE -v "$root":/src -w /src devkitpro/devkita64 \
-        sh -c "tools/switch/build-launcher.sh >/dev/null && make -f Makefile.switch clean >/dev/null && make -f Makefile.switch -j4 >/dev/null"
-    cp gmrunner.nro "$out/gmrunner.nro"
+        sh -c "tools/switch/build-launcher.sh >/dev/null && make -f switch/Makefile clean >/dev/null && make -f switch/Makefile -j4 >/dev/null"
+    cp build/switch/gmrunner.nro "$out/gmrunner.nro"
     ffmpeg_switch="$(docker run --rm devkitpro/devkita64 sh -c 'dkp-pacman -Q switch-ffmpeg 2>/dev/null || pacman -Q switch-ffmpeg 2>/dev/null' || true)"
 fi
 
@@ -68,7 +68,7 @@ if want portmaster; then
     echo "== PortMaster"
     tools/portmaster/build.sh >/dev/null
     stage="$(mktemp -d)"
-    tools/make-portmaster.sh --list "$stage/ports" >/dev/null
+    tools/portmaster/make-port.sh --list "$stage/ports" >/dev/null
     cp docs/PORTMASTER.md "$stage/ports/gmrunner/README.md"
     (cd "$stage/ports" && zip -qry "$out/gmrunner-$version-portmaster.zip" .)
     rm -rf "${stage:?}"

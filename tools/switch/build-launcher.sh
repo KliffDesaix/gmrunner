@@ -1,14 +1,14 @@
 #!/bin/sh
-# Builds the Switch game list (switch/launcher, Borealis) into build-switch-launcher/:
-# libgmrlauncher.a and libborealis.a, which Makefile.switch then links into gmrunner.nro, and
+# Builds the Switch game list (switch/launcher, Borealis) into build/switch-launcher/:
+# libgmrlauncher.a and libborealis.a, which switch/Makefile then links into gmrunner.nro, and
 # romfs/ with the resources they load at run time (packed into the NRO). Run it inside the
 # devkitPro image, before make:
 #   docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
-#       sh -c "tools/switch/build-launcher.sh && make -f Makefile.switch"
+#       sh -c "tools/switch/build-launcher.sh && make -f switch/Makefile"
 # Needs Borealis in third_party/borealis (git clone https://github.com/xfangfang/borealis).
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-out="$root/build-switch-launcher"
+out="$root/build/switch-launcher"
 [ -f "$root/third_party/borealis/library/CMakeLists.txt" ] || { echo "Borealis is missing: third_party/borealis" >&2; exit 1; }
 cmake -S "$root/switch/launcher" -B "$out" -DPLATFORM_SWITCH=ON -DUSE_SDL2=ON -DSDL2=ON -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$out" -j "$(nproc)" --target gmrlauncher

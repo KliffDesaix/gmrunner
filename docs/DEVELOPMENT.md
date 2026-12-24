@@ -1,0 +1,107 @@
+# Working on gmRunner
+
+Building the desktop version, which is the one to develop with, is in the
+[README](../README.md#building-desktop); the ground rules, code style and feature tests are in
+[CONTRIBUTING.md](../CONTRIBUTING.md); how GameMaker's formats and runtime behave, as far as it
+isn't obvious from the code, is in [ROADMAP.md](ROADMAP.md).
+
+## Folders
+
+```
+src/data          data.win parser
+src/vm            values, bytecode decoder, interpreter
+src/runtime       rooms, instances, events, graphics, audio, input, collision
+src/runtime/lib   GML's built-in functions, one file per area
+src/render        GL loader and batched renderer
+src/util          texture decoding (bzip2, QOI), PNG writer, built-in fonts, file helpers
+src/platform/sdl  SDL2 host: Main.cpp (frame loop), Host.h (shared pieces), Target*.cpp (desktop,
+                  Switch, Linux handheld, mobile: finding the game, saves, error screen,
+                  controllers), TouchPad.cpp (on-screen controls), Buttons.cpp (what buttons
+                  press), GameMenu.cpp (the in-game menu), Picker.cpp (a drawn game list),
+                  DevTools.cpp (--check, --smoke, screenshots)
+src/platform/video  video decoding on Android and iOS
+android/          Android app: Compose launcher and in-game menu, SDL activity
+ios/              iOS launcher and in-game menu (SwiftUI), Info.plist
+switch/           Switch build (Makefile), icon, and the game list (launcher/, Borealis)
+tools/            gmdump, gmtest.sh (feature tests), release.sh, and a folder per platform with
+                  its build and packaging scripts
+tests/gmtest      the feature tests: a GameMaker project and GameMaker's own results
+third_party/      stb (public domain) and the Liberation fonts (OFL)
+licenses/         license texts of everything the builds include
+```
+
+Builds go into `build/`: the desktop one straight into it, the others into a folder each
+(`build/switch`, `build/switch-launcher`, `build/portmaster`, `build/ios`, `build/ios-sim`;
+Android's stay in `android/`, where Gradle puts them). Finished packages go into `dist/`, along
+with the SD card and PortMaster folders the scripts put games in. Git ignores both; `build/` can be
+deleted at any time.
+
+## Testing options
+
+For developing the runner without playing by hand:
+
+```
+--headless           no window or GL: game logic only
+--hidden             render in a hidden window (for screenshots)
+--fast               don't limit the frame rate
+--frames N           quit after N steps
+--press 150:Z,700:Z  tap keys at given steps
+--input 300:Z:down   hold/release keys at given steps
+--goto ROOM@STEP     jump to a room (debugging)
+--screenshot 100,200 --sheet out.png   capture steps into one contact sheet
+--record-audio out.wav                  mix audio offline to a WAV file
+--seed N             deterministic random numbers (repeatable runs)
+--save-dir DIR       use a separate save folder (tests start from a fresh save)
+--gles               use an OpenGL ES 2 context, the code path the Switch uses
+--capture-screen     screenshots show the final letterboxed/rotated screen
+--trace              log room changes and their callers
+```
+
+Debugging environment variables:
+
+```
+GMR_TRACE_ID=<instance id>      log that instance's create/destroy/(de)activation
+GMR_TRACE_GLOBAL=<name>         print a global after every room start
+GMR_WATCH_GLOBAL=<name>         print a global whenever it changes, and each write with its code
+GMR_TRACE_CALL=<fn>[,<fn>]       log every call to those built-ins with arguments, result and calling function
+GMR_DUMP_OBJ=<obj>[,<obj>]      print every instance of those objects (all variables) ...
+GMR_DUMP_EVERY=<N>              ... every N steps (default 30)
+GMR_LIST_AT=<step>              list the live instances at that step
+```
+
+## Checking a whole game
+
+```bash
+./build/gmrunner "/path/to/game folder" --smoke   # boot it, visit every room headless, report problems
+```
+
+`--smoke` starts the game headless (fixed seed, throwaway save folder), runs its start-up,
+then enters every room for a few seconds while tapping common keys, and prints the runtime
+errors, unimplemented engine functions and warnings it hit, grouped and counted
+(`--smoke-boot N` / `--smoke-frames N` change the step counts). `--smoke-shots DIR` also saves each room's
+last frame (named after the room showing at the time), 4x4 contact sheets of them and an index,
+for looking over a whole game at once.
+
+With `--fast` (and so in `--smoke`), `current_time` and `get_timer` count game time (one frame
+per step) instead of wall time, so the same inputs and `--seed` give the same frames every run.
+
+## gmdump
+
+`gmdump` inspects a `data.win` with the runner's own loader:
+
+```bash
+./build/gmdump game/data.win info
+./build/gmdump game/data.win verify          # decode + validate every code entry
+./build/gmdump game/data.win code <name>     # disassemble one script/event (shared blobs: see entry=)
+./build/gmdump game/data.win locals <name>   # the FUNC chunk's local variable list for a code entry
+./build/gmdump game/data.win builtins        # engine functions the game calls
+./build/gmdump game/data.win sequences       # sequences: settings, track tree and keyframes
+./build/gmdump game/data.win textures out/   # export texture pages as PNG
+```
+
+## Releases
+
+`tools/release.sh` builds every platform's package from committed source into
+`dist/release/<version>/`, with checksums and the source archive, and checks that nothing in them
+carries this machine's paths. It doesn't publish anything. The top of the script lists what it
+needs and its options.

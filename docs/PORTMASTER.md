@@ -26,8 +26,8 @@ build also compiles a small FFmpeg into the image (the decoders games' videos ne
 Without Docker, any arm64 Linux with g++, CMake and `libsdl2-dev` works:
 
 ```bash
-cmake -S . -B build-portmaster -DCMAKE_BUILD_TYPE=Release -DGMR_TARGET=handheld -DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON
-cmake --build build-portmaster --target gmrunner
+cmake -S . -B build/portmaster -DCMAKE_BUILD_TYPE=Release -DGMR_TARGET=handheld -DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON
+cmake --build build/portmaster --target gmrunner
 ```
 
 The binary is 64-bit ARM only. Firmwares with a 32-bit userland (some older stock systems) are
@@ -35,11 +35,11 @@ not supported.
 
 ## 2. Make a port for a game
 
-Use games you own (see [Your games](../README.md#your-games)). `tools/make-portmaster.sh --list`
+Use games you own (see [Your games](../README.md#your-games)). `tools/portmaster/make-port.sh --list`
 makes one "gmRunner" port with a game list instead: copy games into its `gmrunner/games/` folder.
 
 ```bash
-tools/make-portmaster.sh "/path/to/game folder" "Title"
+tools/portmaster/make-port.sh "/path/to/game folder" "Title"
 ```
 
 The game folder is the Windows build's folder, the one with `data.win`; the `.exe` and `.dll`

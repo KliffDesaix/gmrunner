@@ -112,7 +112,7 @@ std::string targetFindGame(int argc, char** argv, const std::vector<std::string>
         }
         fprintf(stderr, "[switch] argument %d is not a game, ignored: %s\n", i, a.c_str());
     }
-    // Per-game NROs (tools/make-game-nro.sh, used for home-menu forwarders) name their game
+    // Per-game NROs (tools/switch/make-game-nro.sh, used for home-menu forwarders) name their game
     // folder in romfs:/game.txt: a folder under sdmc:/switch/gmrunner/games/ or a full path.
     if (FILE* f = fopen("romfs:/game.txt", "rb")) {
         char buf[512] = {};
