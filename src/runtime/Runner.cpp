@@ -233,6 +233,7 @@ Instance* Runner::createInstance(double x, double y, int32_t object, int32_t id,
     inst->persistent = o.persistent;
     inst->depth = o.depth;
     inst->createOrder = createCounter++;
+    inst->withOrder = withCounter++;
     inst->createdStep = stepCount;
     instances.push_back(inst);
     byId[inst->id] = inst;
@@ -321,6 +322,26 @@ void Runner::collectTargets(int32_t target, Instance* self, Instance* other, std
         if (family[target].size() > 1)
             std::sort(out.begin(), out.end(), [](Instance* a, Instance* b) { return a->createOrder < b->createOrder; });
     }
+}
+
+// GameMaker's native runners visit an object's instances from the youngest to the oldest, children
+// included (its HTML5 runner goes the other way). It shows when the block leaves state behind for
+// the next instance, such as a blend mode.
+void Runner::collectWithTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out) {
+    collectTargets(target, self, other, out);
+    if (!dw.gen.gms2 || out.size() < 2 || target < 0) return;
+    auto younger = [](Instance* a, Instance* b) { return a->withOrder > b->withOrder; };
+    std::reverse(out.begin(), out.end());
+    if (!std::is_sorted(out.begin(), out.end(), younger)) std::sort(out.begin(), out.end(), younger);
+}
+
+// Persistent instances carried into another room come after the ones created there: highest depth
+// first, then youngest.
+void Runner::reorderCarried(std::vector<Instance*> carried) {
+    std::sort(carried.begin(), carried.end(), [](Instance* a, Instance* b) {
+        return a->depth != b->depth ? a->depth < b->depth : a->createOrder < b->createOrder;
+    });
+    for (Instance* i : carried) i->withOrder = withCounter++;
 }
 
 bool Runner::objectIs(int32_t object, int32_t ancestor) const {
@@ -465,6 +486,7 @@ void Runner::leaveRoom() {
             if (c >= 0 && static_cast<size_t>(c) < cameras.size()) cameras[c].live = false;
     roomCameras.clear();
     instances.swap(keep);
+    reorderCarried(instances);
     if (particles) particles->roomEnd();
     if (sequences) sequences->roomEnd(roomPersistent);
 }
@@ -495,6 +517,7 @@ void Runner::loadRoom(int32_t r, bool first) {
     auto saved = savedRooms.find(r);
     if (saved != savedRooms.end()) {
         for (Instance* i : saved->second.instances) {
+            i->withOrder = withCounter++;
             instances.push_back(i);
             byId[i->id] = i;
             byObject[i->object].push_back(i);

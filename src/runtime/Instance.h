@@ -129,6 +129,7 @@ struct Instance {
     bool timelineRunning = false, timelineLoop = false;
 
     uint64_t createOrder = 0;  // for stable ordering
+    uint64_t withOrder = 0;    // `with` visits the highest first (Runner::reorderCarried)
     uint64_t createdStep = 0;  // step it was created in (alarms start counting the step after)
     GMObject* structObj = nullptr;  // set when this Instance is a GMS 2.3 struct's storage
     Instance* staticParent = nullptr;  // GMS 2.3: the constructor's static scope (variable fallback)

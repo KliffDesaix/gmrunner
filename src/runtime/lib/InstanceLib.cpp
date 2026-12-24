@@ -108,10 +108,11 @@ GMFN(instance_copy) {
     if (!self) return Value(kNoone);
     Instance* inst = rt.createInstance(self->x, self->y, self->object, -1, false);
     int id = inst->id;
-    uint64_t order = inst->createOrder, step = inst->createdStep;
+    uint64_t order = inst->createOrder, withOrder = inst->withOrder, step = inst->createdStep;
     *inst = *self;
     inst->id = id;
     inst->createOrder = order;
+    inst->withOrder = withOrder;
     inst->createdStep = step;
     rt.byId[id] = inst;
     if (B(0)) {

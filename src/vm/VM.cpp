@@ -1154,7 +1154,7 @@ Value VM::execute(Frame& f) {
                     e.list.push_back(o->inst);
                     e.keep = tv;
                 } else {
-                    rt_.collectTargets(tv.toInt(), f.self, f.other, e.list);
+                    rt_.collectWithTargets(tv.toInt(), f.self, f.other, e.list);
                 }
                 e.index = 0;
                 e.savedSelf = f.self;

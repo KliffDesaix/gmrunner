@@ -195,6 +195,7 @@ public:
     std::vector<std::vector<int32_t>> family;      // object -> itself + all descendants
     int32_t nextInstanceId = 100000;
     uint64_t createCounter = 0;
+    uint64_t withCounter = 0;
 
     Instance* createInstance(double x, double y, int32_t object, int32_t id = -1, bool runCreate = true);
     void destroyInstance(Instance* inst, bool runEvent = true);
@@ -207,6 +208,9 @@ public:
     Instance* firstOfIncludingInactive(int32_t object);
     // Expands a GML instance target (object, instance id, self/other/all) into live instances.
     void collectTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out);
+    // collectTargets in the order a `with` block visits them.
+    void collectWithTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out);
+    void reorderCarried(std::vector<Instance*> carried);
     template <typename F> void forEachInstanceOf(int32_t object, F&& f) {
         if (object < 0) {
             for (size_t i = 0; i < instances.size(); i++)
