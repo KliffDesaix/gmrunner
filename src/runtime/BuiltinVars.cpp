@@ -393,7 +393,15 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
             return;
         }
         case BV_layer: {
-            if (Layer* L = rt.layerById(static_cast<int32_t>(d))) rt.addInstanceToLayer(self, *L);
+            // An id no layer has (layer_get_id's -1) takes the instance off its layer, as in YoYo's
+            // runner: a layer_script_begin(layer, ...) after it must not hit the old one.
+            int32_t id = v.toInt();
+            if (Layer* L = rt.layerById(id)) {
+                rt.addInstanceToLayer(self, *L);
+            } else {
+                rt.removeInstanceFromLayer(self);
+                self->layer = id;
+            }
             return;
         }
         case BV_drawn_by_sequence: self->drawnBySequence = v.truthy(); return;
