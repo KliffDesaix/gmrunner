@@ -94,6 +94,7 @@ public:
     // Runs a code entry (event, script, creation code). Errors are logged and swallowed.
     Value run(int32_t code, Instance* self, Instance* other, int argc = 0, Value* args = nullptr);
     // Like run(), but propagates GMLError (used for script calls from built-ins).
+    void bindSelf(GMMethod& m, Instance* inst) const;  // binds a method to an instance or struct
     Value call(int32_t code, Instance* self, Instance* other, int argc, Value* args);
     // Calls a script or built-in by FUNC-style name; used by script_execute.
     Value callByName(std::string_view name, Instance* self, Instance* other, int argc, Value* args);

@@ -200,6 +200,11 @@ public:
     Instance* createInstance(double x, double y, int32_t object, int32_t id = -1, bool runCreate = true);
     void destroyInstance(Instance* inst, bool runEvent = true);
     Instance* findById(int32_t id);
+    // Instances gone from the room that a method held elsewhere is still bound to (say a layer
+    // script): GameMaker keeps the variables such a method uses until nothing refers to it.
+    std::unordered_map<int32_t, Instance*> detached;
+    Instance* findDetached(const Value& self) const;
+    void sweepDetached();
     // Like findById, but also returns deactivated instances and ones destroyed earlier this step:
     // GameMaker keeps their variables reachable by id (games rely on this during hit-stop effects).
     Instance* findForAccess(int32_t id);

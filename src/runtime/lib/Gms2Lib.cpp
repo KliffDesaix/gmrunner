@@ -46,6 +46,7 @@ GMFN(gml_new_object) {
             auto* copy = new GMMethod(*m);
             copy->rc = 0;
             copy->self = Value();
+            copy->bound.reset();
             fn = Value::fromMethod(copy);
         }
         // The struct falls back to the constructor's static variables.
@@ -87,6 +88,7 @@ GMFN(method_get_index) {
     auto* copy = new GMMethod(*m);
     copy->rc = 0;
     copy->self = Value();
+    copy->bound.reset();
     return Value::fromMethod(copy);
 }
 GMFN(is_method) { return boolV(ARG(0).isMethod()); }
@@ -457,7 +459,7 @@ static void createWithVars(Runner& rt, Instance* inst, Instance* creator, const 
             if (GMMethod* m = v.method(); m && m->self.obj() == o) {
                 auto* copy = new GMMethod(*m);
                 copy->rc = 0;
-                copy->self = rt.vm.selfValue(inst);
+                rt.vm.bindSelf(*copy, inst);
                 val = Value::fromMethod(copy);
             }
             int16_t b = builtinVarId(rt.vm.varName(id));

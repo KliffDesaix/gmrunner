@@ -760,6 +760,14 @@ Instance* VM::targetOf(const Value& v, Instance* self, Instance* other) {
     return nullptr;
 }
 
+void VM::bindSelf(GMMethod& m, Instance* inst) const {
+    m.self = selfValue(inst);
+    m.bound.reset();
+    if (inst->structObj) return;  // the method holds a reference to the struct itself
+    if (!inst->methodToken) inst->methodToken = std::make_shared<char>();
+    m.bound = inst->methodToken;
+}
+
 Value VM::bindMethod(const Value& selfArg, const Value& fn, Instance* caller) {
     auto* m = new GMMethod();
     if (GMMethod* src = fn.method()) {
@@ -776,7 +784,7 @@ Value VM::bindMethod(const Value& selfArg, const Value& fn, Instance* caller) {
         m->self = selfArg;
     } else if (!selfArg.isUndefined()) {
         Instance* t = targetOf(selfArg, caller, caller);
-        if (t && t != &rt_.globalSelf) m->self = selfValue(t);
+        if (t && t != &rt_.globalSelf) bindSelf(*m, t);
     }
     return Value::fromMethod(m);
 }
@@ -793,6 +801,7 @@ Value VM::callValue(const Value& fn, Instance* self, Instance* other, int argc, 
     Instance* s = self;
     if (!m->self.isUndefined()) {
         if (Instance* bound = targetOf(m->self, self, other)) s = bound;
+        else if (Instance* gone = rt_.findDetached(m->self)) s = gone;
     }
     if (m->code >= 0) return call(m->code, s, other, argc, args);
     if (m->builtin >= 0 && funcs_[m->builtin].fn) return funcs_[m->builtin].fn(rt_, s, other, argc, args);

@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "Audio.h"
 #include "Builtins.h"
@@ -90,6 +91,7 @@ Runner::~Runner() {
     for (Instance* i : instances) delete i;
     for (auto& [r, s] : savedRooms)
         for (Instance* i : s.instances) delete i;
+    for (auto& [id, i] : detached) delete i;
 }
 
 void Runner::log(const char* fmt, ...) {
@@ -380,6 +382,64 @@ std::vector<Instance*> Runner::snapshot() {
     return out;
 }
 
+// Whether a method bound to the instance is held by anything besides the instance's own variables
+// (which would otherwise keep it alive for ever: `f = method(self, ...)` in Create is a cycle).
+static bool boundElsewhere(const Instance* inst) {
+    if (!inst->methodToken) return false;
+    long bound = inst->methodToken.use_count() - 1;
+    if (bound <= 0) return false;
+    std::unordered_map<const GMMethod*, int32_t> own;  // method -> references found
+    std::unordered_set<const void*> seen;
+    int budget = 4096;  // the variables may lead to structures shared with the whole game
+    std::function<void(const Value&, int)> visit = [&](const Value& v, int depth) {
+        if (budget <= 0) return;
+        budget--;
+        if (const GMMethod* m = v.method()) {
+            if (m->bound == inst->methodToken) own[m]++;
+        } else if (!depth) {
+            return;
+        } else if (const GMArray* a = v.arr()) {
+            if (seen.insert(a).second)
+                for (auto& row : a->rows)
+                    for (auto& e : row) visit(e, depth - 1);
+        } else if (const GMObject* o = v.obj()) {
+            if (o->inst && seen.insert(o).second)
+                o->inst->vars.forEach([&](int32_t, const Value& e) { visit(e, depth - 1); });
+        }
+    };
+    auto elsewhere = [&] {
+        if (static_cast<long>(own.size()) < bound) return true;
+        for (auto& [m, refs] : own)
+            if (m->rc > refs) return true;
+        return false;
+    };
+    for (int depth : {0, 16}) {  // usually its methods are all plain variables
+        own.clear();
+        inst->vars.forEach([&](int32_t, const Value& v) { visit(v, depth); });
+        if (!elsewhere()) return false;
+    }
+    return budget > 0;
+}
+
+Instance* Runner::findDetached(const Value& self) const {
+    if (detached.empty() || !self.isNumeric()) return nullptr;
+    auto it = detached.find(self.toInt());
+    return it == detached.end() ? nullptr : it->second;
+}
+
+void Runner::sweepDetached() {
+    std::vector<Instance*> gone;
+    for (auto it = detached.begin(); it != detached.end();) {
+        if (boundElsewhere(it->second)) {
+            ++it;
+            continue;
+        }
+        gone.push_back(it->second);
+        it = detached.erase(it);
+    }
+    for (Instance* i : gone) delete i;
+}
+
 void Runner::freeInstance(Instance* inst) {
     if (inst->id == traceId()) log("[trace] free %d step %llu", inst->id, (unsigned long long)stepCount);
     removeInstanceFromLayer(inst);
@@ -387,10 +447,12 @@ void Runner::freeInstance(Instance* inst) {
     list.erase(std::remove(list.begin(), list.end(), inst), list.end());
     auto it = byId.find(inst->id);
     if (it != byId.end() && it->second == inst) byId.erase(it);
+    if (boundElsewhere(inst) && detached.emplace(inst->id, inst).second) return;
     delete inst;
 }
 
 void Runner::sweepDestroyed() {
+    if (!detached.empty() && stepCount % 64 == 0) sweepDetached();
     bool any = false;
     for (Instance* i : instances)
         if (i->destroyed) {

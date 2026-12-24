@@ -183,6 +183,7 @@ struct GMMethod {
     int32_t builtin = -1;  // FUNC index of a built-in, or -1
     int32_t script = -1;   // script asset index (for script_get_name / comparisons)
     Value self;            // bound struct / instance id; undefined = use the caller's self
+    std::shared_ptr<char> bound;  // the bound instance's methodToken (Instance.h)
 };
 
 constexpr int64_t kArrayRowStride = 32000;

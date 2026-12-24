@@ -142,6 +142,9 @@ struct Instance {
     int32_t seqElement = -1;
     bool inSequence = false, seqControlled = false, drawnBySequence = true;
     bool wasOutside = false;   // edge-triggers the Outside Room event
+    // Shared with the methods bound to this instance, so its use count tells whether any is left
+    // when the instance goes (Runner::freeInstance).
+    std::shared_ptr<char> methodToken;
     VarMap vars;
 
     // GameMaker keeps speed/direction and hspeed/vspeed in sync.

@@ -113,6 +113,7 @@ GMFN(instance_copy) {
     inst->id = id;
     inst->createOrder = order;
     inst->withOrder = withOrder;
+    inst->methodToken.reset();
     inst->createdStep = step;
     rt.byId[id] = inst;
     if (B(0)) {
