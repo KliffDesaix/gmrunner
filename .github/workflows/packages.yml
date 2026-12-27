@@ -1,0 +1,125 @@
+# Builds the packages of a release with tools/release.sh, each platform on a machine of its own.
+#
+# A pushed version tag (v1.2.3, the same version as in VERSION) also signs the Android app and
+# makes a DRAFT release with everything in it: only the repository's owner sees it until they
+# publish it. On branches it runs when something about packaging changed, to find out before a
+# release; the packages are then attached to the run, with the Android app unsigned.
+name: Packages
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths:  # (tags always run)
+      - .github/workflows/packages.yml
+      - VERSION
+      - CMakeLists.txt
+      - tools/**
+      - android/**
+      - ios/**
+      - switch/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: switch, os: ubuntu-24.04, deps: borealis }
+          - { part: portmaster, os: ubuntu-24.04-arm }
+          - { part: android, os: ubuntu-24.04, deps: sdl2 }
+          - { part: ios, os: xcode-27, deps: sdl2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version in VERSION
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - if: matrix.deps
+        run: tools/fetch-deps.sh ${{ matrix.deps }}
+      - run: tools/release.sh --unsigned --part ${{ matrix.part }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.part }}
+          path: dist/release/*/
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Put together
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: dist/release/${{ steps.version.outputs.version }}
+      - run: tools/release.sh --finish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/release/*/
+          if-no-files-found: error
+          retention-days: 3
+
+  # The only job that can read the Android key (secrets of the "release" environment, which only
+  # version tags may use). It runs nothing but Android's signing tool and gh: no repository code,
+  # no Gradle and none of the libraries that Gradle downloads.
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - name: Sign the Android app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          # The certificate every release so far was signed with (public: it is in each APK).
+          # Phones refuse an update signed with any other.
+          CERTIFICATE: 35654177709862586755c652478d95cf2fbb854c8908176ca5c864b7004b9395
+        run: |
+          key="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key")
+          cd packages
+          sha256sum --quiet -c SHA256SUMS
+          unsigned="$(ls *-android-unsigned.apk)"
+          apk="${unsigned%-unsigned.apk}.apk"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$key" --ks-key-alias gmrunner --ks-pass env:KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out "$apk" "$unsigned"
+          rm "$unsigned"
+          "$apksigner" verify --print-certs "$apk" | grep -F "SHA-256 digest: $CERTIFICATE"
+          rm SHA256SUMS
+          sha256sum * > "$RUNNER_TEMP/sums"
+          mv "$RUNNER_TEMP/sums" SHA256SUMS
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "gmRunner ${GITHUB_REF_NAME#v}" --notes "Write what changed here, then publish."

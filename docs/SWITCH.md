@@ -43,7 +43,7 @@ the Switch's own menus, Apache-2.0) in `third_party/borealis`, the NRO gets a ga
 console's look. Build it before `make`; the Makefile links it in when it is there:
 
 ```bash
-git clone --depth 1 https://github.com/xfangfang/borealis third_party/borealis
+tools/fetch-deps.sh borealis
 docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
     sh -c "tools/switch/build-launcher.sh && make -f switch/Makefile"
 ```

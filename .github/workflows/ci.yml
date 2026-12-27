@@ -1,0 +1,69 @@
+# Every push and pull request: builds the desktop runner and checks it with the GameMaker feature
+# tests (tests/gmtest, compared with results from GameMaker's own runner), and builds the Switch
+# version. Tests with whole games stay local: games can't be shared (see CONTRIBUTING.md).
+#
+# Only standard GitHub-hosted machines here and in packages.yml: they are free for public
+# repositories, the "larger" ones (-large, -xlarge) never are.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    # a pull request from a branch of this repository was already built by its push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libsdl2-dev libbz2-dev \
+            libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2 ffmpeg
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j 4
+      - name: Decode the test game
+        run: ./build/gmdump tests/gmtest/game/game.ios verify
+      - name: GameMaker feature tests
+        run: tools/gmtest.sh --prebuilt
+      - name: Test log
+        if: failure()
+        run: cat build/gmtest/gmrunner.log
+
+  switch:
+    name: Nintendo Switch
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/fetch-deps.sh borealis
+      - run: tools/release.sh --part switch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gmrunner-switch
+          path: dist/release/*/gmrunner.nro
+          retention-days: 3

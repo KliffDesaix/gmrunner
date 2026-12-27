@@ -5,8 +5,8 @@ gmrunner runs on phones and tablets as an app with a game list of the platform's
 own into the app's folder, as with emulators; the runner itself is the same as on desktop and
 Switch, fullscreen with OpenGL ES.
 
-Both builds use SDL2 built from its source release. Download it once and unpack it into
-`third_party/SDL2` (for example from https://github.com/libsdl-org/SDL/releases, SDL2 2.32.x).
+Both builds use SDL2 built from its source release: `tools/fetch-deps.sh sdl2` puts it into
+`third_party/SDL2`.
 
 ## The game list
 

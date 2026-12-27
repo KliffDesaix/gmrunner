@@ -5,11 +5,11 @@
 # devkitPro image, before make:
 #   docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
 #       sh -c "tools/switch/build-launcher.sh && make -f switch/Makefile"
-# Needs Borealis in third_party/borealis (git clone https://github.com/xfangfang/borealis).
+# Needs Borealis in third_party/borealis (tools/fetch-deps.sh borealis).
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="$root/build/switch-launcher"
-[ -f "$root/third_party/borealis/library/CMakeLists.txt" ] || { echo "Borealis is missing: third_party/borealis" >&2; exit 1; }
+[ -f "$root/third_party/borealis/library/CMakeLists.txt" ] || { echo "Borealis is missing: run tools/fetch-deps.sh borealis" >&2; exit 1; }
 cmake -S "$root/switch/launcher" -B "$out" -DPLATFORM_SWITCH=ON -DUSE_SDL2=ON -DSDL2=ON -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$out" -j "$(nproc)" --target gmrlauncher
 # Run-time resources (romfs:/): Borealis's strings, status icons and Material icon font (the

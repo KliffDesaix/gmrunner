@@ -7,7 +7,7 @@ android/app/build/
 android/app/.cxx/
 android/local.properties
 
-# Checked out by hand (docs/SWITCH.md, docs/MOBILE.md, CONTRIBUTING.md)
+# Downloaded by tools/fetch-deps.sh, and GameMaker's HTML5 runner for reference (CONTRIBUTING.md)
 third_party/SDL2/
 third_party/borealis/
 GameMaker-HTML5/

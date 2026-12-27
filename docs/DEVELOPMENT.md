@@ -23,8 +23,8 @@ src/platform/video  video decoding on Android and iOS
 android/          Android app: Compose launcher and in-game menu, SDL activity
 ios/              iOS launcher and in-game menu (SwiftUI), Info.plist
 switch/           Switch build (Makefile), icon, and the game list (launcher/, Borealis)
-tools/            gmdump, gmtest.sh (feature tests), release.sh, and a folder per platform with
-                  its build and packaging scripts
+tools/            gmdump, gmtest.sh (feature tests), fetch-deps.sh (libraries built from source),
+                  release.sh, and a folder per platform with its build and packaging scripts
 tests/gmtest      the feature tests: a GameMaker project and GameMaker's own results
 third_party/      stb (public domain) and the Liberation fonts (OFL)
 licenses/         license texts of everything the builds include
@@ -101,7 +101,20 @@ per step) instead of wall time, so the same inputs and `--seed` give the same fr
 
 ## Releases
 
-`tools/release.sh` builds every platform's package from committed source into
-`dist/release/<version>/`, with checksums and the source archive, and checks that nothing in them
-carries this machine's paths. It doesn't publish anything. The top of the script lists what it
-needs and its options.
+GitHub builds them (`.github/workflows/packages.yml`):
+
+1. Put the new version in `VERSION`, commit and push it. That already builds every package once,
+   attached to the run under Actions (the Android app unsigned).
+2. When it passed: `git tag v1.2.3 && git push origin v1.2.3`. This builds them again from the tag,
+   signs the Android app and makes a draft release.
+3. Write the notes in the draft and publish it.
+
+The Android key is in the secrets of the repository's `release` environment, which only `v*` tags
+can use, and only the job that signs reads it. Keep the original (`~/.gmrunner/`) backed up:
+secrets can't be read back.
+
+`tools/release.sh` does the same on one machine, into `dist/release/<version>/`, without publishing
+anything; the top of the script lists what it needs and its options. Both check that nothing in the
+packages carries the paths of the machine that built them.
+
+Local modules in `private/` aren't on GitHub, so its builds never have them.

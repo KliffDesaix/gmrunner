@@ -62,7 +62,9 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (keyFile.exists()) {
+            if (System.getenv('GMR_UNSIGNED') == '1') {
+                signingConfig null  // tools/release.sh --unsigned: signed later, on another machine
+            } else if (keyFile.exists()) {
                 signingConfig signingConfigs.release
             } else {
                 logger.warn('No release key (tools/android/make-release-key.sh): signing with the debug key')

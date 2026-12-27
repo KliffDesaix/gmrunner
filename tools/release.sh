@@ -16,6 +16,13 @@
 #   tools/release.sh --with-private       builds the local modules in private/ in too (left out
 #                                         otherwise; they aren't in the source archive either)
 #
+# GitHub builds the releases with it (.github/workflows/packages.yml), each platform on another
+# machine, and signs the Android app separately:
+#   tools/release.sh --part switch        only that build, without checksums and notice
+#   tools/release.sh --finish             adds the source, notice and checksums to the parts that
+#                                         are already in dist/release/<version>/
+#   tools/release.sh --unsigned           leaves the Android app unsigned (...-android-unsigned.apk)
+#
 # Nothing is published: dist/release/<version>/ is what gets uploaded, e.g. with
 #   gh release create v<version> dist/release/<version>/* --title "gmRunner <version>"
 # The Switch NRO links devkitPro's FFmpeg (GPL): its source is devkitPro's switch-ffmpeg package,
@@ -26,9 +33,14 @@ cd "$root"
 
 only="switch portmaster android ios source"
 private=0
+mode=all
+unsigned=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --with-private) private=1; shift ;;
+        --part) mode=part; only="${2:?--part needs a build}"; shift 2 ;;
+        --finish) mode=finish; only=source; shift ;;
+        --unsigned) unsigned=1; shift ;;
         --only) only="$(printf '%s' "${2:?--only needs a list}" | tr ',' ' ')"; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) printf '%s\n' "$1" > VERSION; shift ;;
@@ -46,7 +58,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 commit="$(git rev-parse --short HEAD)"
 out="$root/dist/release/$version"
-rm -rf "${out:?}"
+[ "$mode" = finish ] || rm -rf "${out:?}"
 mkdir -p "$out"
 echo "gmRunner $version ($commit) -> $out$([ "$private" = 1 ] && echo " (with private modules)")"
 
@@ -60,7 +72,9 @@ if want switch; then
     docker run --rm -e GMR_PRIVATE -v "$root":/src -w /src devkitpro/devkita64 \
         sh -c "tools/switch/build-launcher.sh >/dev/null && make -f switch/Makefile clean >/dev/null && make -f switch/Makefile -j4 >/dev/null"
     cp build/switch/gmrunner.nro "$out/gmrunner.nro"
-    ffmpeg_switch="$(docker run --rm devkitpro/devkita64 sh -c 'dkp-pacman -Q switch-ffmpeg 2>/dev/null || pacman -Q switch-ffmpeg 2>/dev/null' || true)"
+    # kept in a file until the notice is written, which --part leaves to --finish
+    docker run --rm devkitpro/devkita64 sh -c 'dkp-pacman -Q switch-ffmpeg 2>/dev/null || pacman -Q switch-ffmpeg 2>/dev/null' \
+        > "$out/switch-ffmpeg.version" || true
 fi
 
 if want portmaster; then
@@ -81,11 +95,18 @@ fi
 
 if want android; then
     echo "== Android"
+    apk=app-release.apk
+    suffix=
+    if [ "$unsigned" = 1 ]; then
+        export GMR_UNSIGNED=1  # read by android/app/build.gradle
+        apk=app-release-unsigned.apk
+        suffix=-unsigned
+    fi
     keyprops="${GMR_KEYSTORE_PROPERTIES:-$HOME/.gmrunner/keystore.properties}"
-    [ -f "$keyprops" ] || { echo "no release key: run tools/android/make-release-key.sh first" >&2; exit 1; }
+    [ "$unsigned" = 1 ] || [ -f "$keyprops" ] || { echo "no release key: run tools/android/make-release-key.sh first" >&2; exit 1; }
     [ -n "${JAVA_HOME:-}" ] || [ ! -d "$HOME/Library/Android/jdk17/Contents/Home" ] || export JAVA_HOME="$HOME/Library/Android/jdk17/Contents/Home"
     (cd android && ./gradlew -q assembleRelease)
-    cp android/app/build/outputs/apk/release/app-release.apk "$out/gmrunner-$version-android.apk"
+    cp android/app/build/outputs/apk/release/$apk "$out/gmrunner-$version-android$suffix.apk"
 fi
 
 if want ios; then
@@ -125,6 +146,13 @@ if [ -n "$found" ]; then
     echo "$found" >&2
     exit 1
 fi
+
+if [ "$mode" = part ]; then
+    ls -la "$out"
+    exit 0
+fi
+ffmpeg_switch="$(cat "$out/switch-ffmpeg.version" 2>/dev/null || true)"
+rm -f "$out/switch-ffmpeg.version"
 
 cat > "$out/NOTICE.txt" <<EOF
 gmRunner $version (commit $commit)
