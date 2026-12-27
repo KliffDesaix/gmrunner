@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: part-${{ matrix.part }}
-          path: dist/release/*/
+          path: dist/release  # holds one folder, <version>/
           if-no-files-found: error
           retention-days: 1
 
@@ -62,18 +62,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - id: version
-        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           pattern: part-*
           merge-multiple: true
-          path: dist/release/${{ steps.version.outputs.version }}
+          path: dist/release
       - run: tools/release.sh --finish
       - uses: actions/upload-artifact@v7
         with:
           name: packages
-          path: dist/release/*/
+          path: dist/release  # holds one folder, <version>/
           if-no-files-found: error
           retention-days: 3
 
@@ -105,7 +103,7 @@ jobs:
           key="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key")
-          cd packages
+          cd packages/*/
           sha256sum --quiet -c SHA256SUMS
           unsigned="$(ls *-android-unsigned.apk)"
           apk="${unsigned%-unsigned.apk}.apk"
@@ -121,5 +119,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" packages/*/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "gmRunner ${GITHUB_REF_NAME#v}" --notes "Write what changed here, then publish."
