@@ -140,7 +140,16 @@ done
 user="$(id -un)"
 found="$(find "$leak" -type f -exec sh -c '(strings -a "$1"; strings -a -e l "$1") 2>/dev/null' _ {} \; |
          grep -i -F -e "$HOME" -e "/$user/" -e "-$user-" | sort -u | head -5)"
+# Nor local modules (private/) unless asked for: with them the runner has a log line saying so
+# (registerAllBuiltins in src/runtime/lib/Core.cpp).
+local_modules=
+[ "$private" = 1 ] || local_modules="$(find "$leak" -path "$leak/src" -prune -o -type f -exec grep -lF '[runner] built with local modules' {} + || true)"
 rm -rf "${leak:?}"
+if [ -n "$local_modules" ]; then
+    echo "local modules from private/ are in these builds; not releasing:" >&2
+    echo "$local_modules" | sed "s|^$leak/||" >&2
+    exit 1
+fi
 if [ -n "$found" ]; then
     echo "the builds contain this machine's paths or user name; not releasing:" >&2
     echo "$found" >&2

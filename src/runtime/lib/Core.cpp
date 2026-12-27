@@ -521,6 +521,9 @@ void registerAllBuiltins(Runner& rt) {
     registerActionBuiltins(rt);
     registerJsonBuiltins(rt);
     registerSkeletonBuiltins(rt);
+#ifdef GMR_SKELETON_MODULE
+    rt.log("[runner] built with local modules");  // tools/release.sh refuses builds with this text
+#endif
     registerBufferBuiltins(rt);
     registerLayerBuiltins(rt);
     registerMiscBuiltins(rt);

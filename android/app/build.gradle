@@ -26,7 +26,9 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release'
+                // GMR_PRIVATE as an argument: a change in the environment alone wouldn't configure again
+                arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release',
+                          "-DGMR_PRIVATE=${System.getenv('GMR_PRIVATE') ?: '1'}"
             }
         }
     }

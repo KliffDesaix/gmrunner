@@ -70,9 +70,13 @@ add_library(gmcore STATIC
 target_include_directories(gmcore PUBLIC src third_party)
 target_compile_definitions(gmcore PUBLIC GMR_VERSION="${GMR_VERSION}")
 # Local modules kept outside the repository (private/<module>/*.cpp, e.g. skeleton sprites) are
-# built in when present, unless GMR_PRIVATE=0 is set (tools/release.sh does, by default).
+# built in when present, unless GMR_PRIVATE=0 is set (tools/release.sh does, by default): in the
+# environment, or as a CMake variable (Gradle, which only configures again when arguments change).
+if(NOT DEFINED GMR_PRIVATE)
+  set(GMR_PRIVATE "$ENV{GMR_PRIVATE}")
+endif()
 file(GLOB GMR_PRIVATE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/private/*/*.cpp")
-if(GMR_PRIVATE_SOURCES AND NOT "$ENV{GMR_PRIVATE}" STREQUAL "0")
+if(GMR_PRIVATE_SOURCES AND NOT "${GMR_PRIVATE}" STREQUAL "0")
   message(STATUS "Private modules: ${GMR_PRIVATE_SOURCES}")
   target_sources(gmcore PRIVATE ${GMR_PRIVATE_SOURCES})
   target_compile_definitions(gmcore PUBLIC GMR_SKELETON_MODULE)
