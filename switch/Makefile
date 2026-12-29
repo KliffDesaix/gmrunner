@@ -25,9 +25,10 @@ TARGET      := gmrunner
 BUILD       := build/switch
 SOURCES     := src/data src/vm src/render src/runtime src/runtime/lib src/platform/sdl src/util \
                $(addprefix third_party/liquidfun/Box2D/,Collision Collision/Shapes Common Dynamics Dynamics/Contacts \
-                                                        Dynamics/Joints Particle Rope)
+                                                        Dynamics/Joints Particle Rope) \
+               third_party/yoga/yoga $(addprefix third_party/yoga/yoga/,algorithm config debug enums event node numeric style)
 DATA        :=
-INCLUDES    := src third_party third_party/liquidfun
+INCLUDES    := src third_party third_party/liquidfun third_party/yoga
 ROMFS       := $(if $(wildcard switch/romfs),switch/romfs,)
 APP_TITLE   := gmRunner
 APP_AUTHOR  := gmrunner

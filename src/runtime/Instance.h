@@ -116,6 +116,7 @@ struct Instance {
     bool active = true;       // false while deactivated
     bool visible = true, solid = false, persistent = false;
     bool mouseOver = false;  // the mouse was over it last step (Mouse Enter / Leave events)
+    int32_t uiSpace = 0;     // on a UI layer: its Layer::Space
 
     // GameMaker keeps the built-in variables in single precision: x = 0.1 reads back as
     // 0.100000001490116.

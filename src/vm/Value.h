@@ -21,7 +21,7 @@ enum class VT : uint8_t { Real, String, Array, Undefined, Int32, Int64, Bool, Pt
 enum class RefKind : uint8_t {
     Object, Sprite, Sound, Room, Path, Script, Font, Timeline, Shader, Sequence, AnimCurve, ParticleSystem,
     Tileset, Instance, DsList, DsMap, DsGrid, DsStack, DsQueue, DsPriority, Buffer,
-    Layer, Tilemap, Surface, ParticleType, ParticleEmitter,
+    Layer, Tilemap, Surface, ParticleType, ParticleEmitter, FlexPanel,
     Self,  // `self` or `other` in an instance's code: a struct to typeof(), the instance's id otherwise
 };
 extern const char* const kRefKindNames[];  // as string() writes them

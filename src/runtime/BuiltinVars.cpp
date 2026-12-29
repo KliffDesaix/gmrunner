@@ -144,7 +144,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         }
         case BV_mouse_x: case BV_mouse_y: {
             double rx, ry;
-            rt.gfx->windowToRoom(rt.input.mouseX, rt.input.mouseY, rx, ry);
+            rt.mouseFor(self && self->uiSpace == Layer::Gui ? self : nullptr, rx, ry);
             return Value(id == BV_mouse_x ? rx : ry);
         }
         case BV_mouse_button: {
@@ -195,6 +195,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_NaN: return Value(std::numeric_limits<double>::quiet_NaN());
         case BV_layer: return refV(RefKind::Layer, self->layer);
         case BV_in_sequence: return boolV(self->inSequence);
+        case BV_on_ui_layer: return boolV(self->uiSpace != 0);
         case BV_event_data: return Value(static_cast<double>(rt.eventData));
         case BV_sequence_instance: return sequenceInstanceStruct(rt, self->seqElement);
         case BV_drawn_by_sequence: return boolV(self->drawnBySequence);
@@ -403,7 +404,7 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
             return;
         }
         case BV_drawn_by_sequence: self->drawnBySequence = v.truthy(); return;
-        case BV_in_sequence: case BV_sequence_instance: case BV_event_data: return;
+        case BV_in_sequence: case BV_on_ui_layer: case BV_sequence_instance: case BV_event_data: return;
         case BV_room_width: rt.roomWidth = d; return;
         case BV_room_height: rt.roomHeight = d; return;
         case BV_room_caption:

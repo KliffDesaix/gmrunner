@@ -16,6 +16,9 @@ void registerAllBuiltins(Runner& rt);
 void registerCoreBuiltins(Runner& rt);
 void registerDsBuiltins(Runner& rt);
 void registerDsSaveBuiltins(Runner& rt);
+void registerSaveStateBuiltins(Runner& rt);
+void registerFlexBuiltins(Runner& rt);
+void registerPlatformBuiltins(Runner& rt);
 void registerInstanceBuiltins(Runner& rt);
 void registerDrawBuiltins(Runner& rt);
 void registerAudioBuiltins(Runner& rt);
@@ -66,6 +69,7 @@ inline double texArg(const Value& v) {
 }
 // BufferLib, for vertex buffers: a buffer's bytes (nullptr if it doesn't exist) and a new buffer.
 std::vector<uint8_t>* bufferBytes(int id);
+void bufferSeek(int id, size_t position);
 int bufferCreateWith(std::vector<uint8_t> data, int type, int align);
 void bufferDelete(int id);
 // JsonLib: JSON text as GML values (structs and arrays), as json_parse.

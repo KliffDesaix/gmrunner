@@ -99,7 +99,7 @@ dependencies {
 // The third-party licenses shown in the launcher (Licenses screen), from the repository's licenses/.
 def copyLicenses = tasks.register('copyLicenses', Copy) {
     from('../../licenses') {
-        include 'GPL-3.0.txt', 'SDL2.txt', 'stb.txt', 'liberation-fonts.txt', 'bzip2.txt', 'androidx.txt', 'kotlin.txt', 'Apache-2.0.txt', 'gamemaker-html5.txt'
+        include 'GPL-3.0.txt', 'SDL2.txt', 'stb.txt', 'liquidfun.txt', 'yoga.txt', 'liberation-fonts.txt', 'bzip2.txt', 'androidx.txt', 'kotlin.txt', 'Apache-2.0.txt', 'gamemaker-html5.txt'
     }
     into layout.buildDirectory.dir('generated/licenseAssets/licenses')
 }

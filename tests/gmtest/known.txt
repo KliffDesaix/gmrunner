@@ -39,3 +39,28 @@ draw.shape.button: GameMaker's macOS runner draws the button garbled
 draw.text.default_picture: the built-in font is another typeface
 draw.surface.formats: which formats exist depends on the graphics driver
 draw.world.getpixel: GameMaker reads the screen before its last batch is drawn
+platform.ads: functions GameMaker has taken out; games that still call them go on here
+platform.music: the same
+hull.box: GameMaker leaves out a corner when the shape's first side is upright
+hull.tiles: the same
+ui.shown.things: GameMaker's `with` finds instances of a UI layer only from the step after it is shown
+ui.insert.struct: GameMaker gives colour 0 and image 1 for an instance put in at run time
+draw.texgroup.plain: GameMaker draws something else right after texturegroup_add (its page may not be loaded yet)
+draw.texgroup.full: the same
+draw.texgroup.second: the same
+texgroup.restored_name: GameMaker forgets the name of the game's own sprite as well
+flex.struct.lengths: GameMaker stops on keys it doesn't know; gmRunner passes over them
+flex.struct.length.positionTop: the same
+flex.struct.other: the same
+flex.struct.data: the same
+flex.struct.elements: the same, for a text without a font
+flex.struct.elements_set: the same
+flex.struct.element_text: the same
+flex.struct.element_instance: colour 0 and image 1, as in ui.insert.struct
+net.seen.web_server: other_port is a new number in every run
+net.seen.web_raw_server: the same
+save.event.create: a file left behind by the run before
+save.file.globals: GameMaker loses strings in global variables
+save.file.state: GameMaker loses structs and methods, and doesn't put static variables back
+save.buffer.globals: the same as save.file.globals
+save.buffer.state: the same as save.file.state

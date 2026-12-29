@@ -8,6 +8,7 @@
 #include "runtime/Builtins.h"
 #include "runtime/Graphics.h"
 #include "runtime/Stores.h"
+#include "util/Image.h"
 #include "util/Stb.h"
 #include "util/Png.h"
 
@@ -393,6 +394,300 @@ GMFN(sprite_get_tpe) {  // (sprite, subimg): where the frame is on its texture p
     return st;
 }
 
+// How visible each pixel of a frame is, from the picture itself (no drawing needed).
+static std::vector<uint8_t> frameAlpha(Runner& rt, int id, int frame, int& w, int& h) {
+    Sprite* s = sprite(rt, id);
+    if (!s || s->frames.empty()) return {};
+    const int item = s->frames[static_cast<size_t>(std::max(0, frame)) % s->frames.size()];
+    w = static_cast<int>(s->width), h = static_cast<int>(s->height);
+    std::vector<uint8_t> out(static_cast<size_t>(w) * h, 0);
+    if (item < 0) return out;
+    const TexturePageItem& t = rt.dw.tpag[item];
+    auto it = g_framePixels.find(item);
+    const std::vector<uint8_t> own = it == g_framePixels.end() ? G.itemPixels(item) : std::vector<uint8_t>();
+    const auto& px = it == g_framePixels.end() ? own : it->second;
+    if (px.size() < static_cast<size_t>(t.srcW) * t.srcH * 4) return out;
+    for (int y = 0; y < t.tgtH && y + t.tgtY < h; y++)
+        for (int x = 0; x < t.tgtW && x + t.tgtX < w; x++)
+            out[static_cast<size_t>(y + t.tgtY) * w + x + t.tgtX] =
+                px[(static_cast<size_t>(y * t.srcH / t.tgtH) * t.srcW + x * t.srcW / t.tgtW) * 4 + 3];
+    return out;
+}
+// The convex shape around a frame's visible pixels: x, y pairs from the sprite's origin, starting at the
+// right end of the lowest row and going counterclockwise as seen on the screen.
+GMFN(sprite_get_convex_hull) {  // (sprite, [max_pts], [subimg])
+    using Point = std::pair<double, double>;
+    Value out = Value::newArray();
+    const Sprite* s = sprite(rt, I(0));
+    if (!s || I(2) < 0 || static_cast<size_t>(I(2)) >= s->frames.size()) return out;
+    int w = 0, h = 0;
+    std::vector<uint8_t> alpha = frameAlpha(rt, I(0), I(2), w, h);
+    std::vector<Point> pts;  // each row's outermost pixels
+    for (int y = 0; y < h && !alpha.empty(); y++) {
+        int first = -1, last = -1;
+        for (int x = 0; x < w; x++)
+            if (alpha[static_cast<size_t>(y) * w + x] > 0) first = first < 0 ? x : first, last = x;
+        if (first < 0) continue;
+        for (int x : {first, last}) pts.push_back({x - s->originX, y - s->originY});
+    }
+    std::sort(pts.begin(), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    std::vector<Point> hull;  // Andrew's monotone chain
+    auto side = [&](size_t start) {
+        for (auto& p : pts) {
+            while (hull.size() >= start + 2) {
+                auto& a = hull[hull.size() - 2];
+                auto& b = hull.back();
+                if ((b.first - a.first) * (p.second - a.second) - (b.second - a.second) * (p.first - a.first) < 0) break;
+                hull.pop_back();
+            }
+            hull.push_back(p);
+        }
+        hull.pop_back();
+    };
+    if (pts.size() > 2) {
+        side(0);
+        std::reverse(pts.begin(), pts.end());
+        side(hull.size());
+        auto lower = [](const Point& a, const Point& b) {
+            return a.second != b.second ? a.second < b.second : a.first < b.first;
+        };
+        std::rotate(hull.begin(), std::max_element(hull.begin(), hull.end(), lower), hull.end());
+    }
+    // Fewer points: the ends of the shortest side become the point between them.
+    const int limit = argc > 1 && ARG(1).isNumeric() ? I(1) : 0;
+    while (limit > 2 && hull.size() > static_cast<size_t>(limit)) {
+        size_t at = 0;
+        double least = 1e30;
+        for (size_t i = 0; i < hull.size(); i++) {
+            auto& a = hull[i];
+            auto& b = hull[(i + 1) % hull.size()];
+            const double d = (b.first - a.first) * (b.first - a.first) + (b.second - a.second) * (b.second - a.second);
+            if (d < least) least = d, at = i;
+        }
+        const size_t next = (at + 1) % hull.size();
+        hull[at] = {(hull[at].first + hull[next].first) / 2, (hull[at].second + hull[next].second) / 2};
+        hull.erase(hull.begin() + static_cast<long>(next));
+    }
+    GMArray* a = out.arr();
+    a->rows.resize(1);
+    for (auto& p : hull) a->rows[0].push_back(Value(p.first)), a->rows[0].push_back(Value(p.second));
+    return out;
+}
+
+// ---- texture groups made at run time
+
+// QOI pictures (qoiformat.org).
+static bool loadQoi(const std::vector<uint8_t>& d, std::vector<uint8_t>& px, int& w, int& h) {
+    if (d.size() < 22) return false;
+    auto be = [&](size_t o) { return static_cast<uint32_t>(d[o]) << 24 | d[o + 1] << 16 | d[o + 2] << 8 | d[o + 3]; };
+    const uint32_t uw = be(4), uh = be(8);
+    if (!uw || !uh || uw > 32768 || uh > 32768) return false;
+    w = static_cast<int>(uw), h = static_cast<int>(uh);
+    px.resize(static_cast<size_t>(uw) * uh * 4);
+    uint8_t seen[64][4] = {}, c[4] = {0, 0, 0, 255};
+    size_t p = 14, run = 0;
+    const size_t end = d.size() - 8;  // the last bytes are padding
+    for (size_t o = 0; o < px.size(); o += 4) {
+        if (run > 0) {
+            run--;
+        } else if (p < end) {
+            const uint8_t b = d[p++];
+            if (b >= 0xFE) {
+                for (int i = 0; i < (b == 0xFF ? 4 : 3) && p < d.size(); i++) c[i] = d[p++];
+            } else if (b >> 6 == 0) {
+                std::memcpy(c, seen[b], 4);
+            } else if (b >> 6 == 1) {
+                for (int i = 0; i < 3; i++) c[i] = static_cast<uint8_t>(c[i] + (b >> (4 - 2 * i) & 3) - 2);
+            } else if (b >> 6 == 2) {
+                const int green = (b & 63) - 32, more = d[p++];
+                c[0] = static_cast<uint8_t>(c[0] + green - 8 + (more >> 4));
+                c[1] = static_cast<uint8_t>(c[1] + green);
+                c[2] = static_cast<uint8_t>(c[2] + green - 8 + (more & 15));
+            } else {
+                run = b & 63;
+            }
+            std::memcpy(seen[(c[0] * 3 + c[1] * 5 + c[2] * 7 + c[3] * 11) % 64], c, 4);
+        }
+        std::memcpy(&px[o], c, 4);
+    }
+    return true;
+}
+
+// An image from a file or a buffer: a picture file, GameMaker's texture format, or its "RAW " one
+// (that word, width, height, format 0, then the pixels).
+static bool loadImage(const std::vector<uint8_t>& data, std::vector<uint8_t>& px, int& w, int& h) {
+    if (data.size() > 16 && std::memcmp(data.data(), "RAW ", 4) == 0) {
+        int32_t size[2];
+        std::memcpy(size, data.data() + 4, sizeof size);
+        w = size[0], h = size[1];
+        if (w <= 0 || h <= 0 || static_cast<uint64_t>(w) * h * 4 > data.size() - 16) return false;
+        px.assign(data.begin() + 16, data.begin() + 16 + static_cast<long>(static_cast<size_t>(w) * h * 4));
+        return true;
+    }
+    if (data.size() > 4 && (std::memcmp(data.data(), "fioq", 4) == 0 || std::memcmp(data.data(), "2zoq", 4) == 0)) {
+        Texture t;
+        t.format = data[0] == 'f' ? TextureFormat::Qoi : TextureFormat::Bz2Qoi;
+        t.data = data.data();
+        t.size = data.size();
+        std::string error;
+        return decodeTexture(t, px, w, h, error);
+    }
+    if (data.size() > 4 && std::memcmp(data.data(), "qoif", 4) == 0) return loadQoi(data, px, w, h);
+    int channels = 0;
+    uint8_t* p = stb::loadImage(data.data(), static_cast<int>(data.size()), &w, &h, &channels, 4);
+    if (!p) return false;
+    px.assign(p, p + static_cast<size_t>(w) * h * 4);
+    stb::freeImage(p);
+    return true;
+}
+// A member of a struct as a number.
+static double member(Runner& rt, const Value& st, const char* name, double missing) {
+    if (!st.obj()) return missing;
+    Value v = rt.vm.getInstanceVar(st.obj()->inst, rt.vm.varIdForName(name));
+    return v.isNumeric() ? v.num() : missing;
+}
+static Value memberValue(Runner& rt, const Value& st, const char* name) {
+    return st.obj() ? rt.vm.getInstanceVar(st.obj()->inst, rt.vm.varIdForName(name)) : Value();
+}
+static std::vector<Value> elements(const Value& v) {
+    const GMArray* a = v.arr();
+    return a && !a->rows.empty() ? a->rows[0] : std::vector<Value>();
+}
+// The sprite a texture group's description asks for. `pages` are its images.
+static void describeSprite(Runner& rt, const Value& d, const std::vector<int>& pages, Sprite& s) {
+    auto num = [&](const Value& of, const char* name, double missing) { return static_cast<int>(member(rt, of, name, missing)); };
+    s.width = static_cast<uint32_t>(std::max(0, num(d, "width", 0)));
+    s.height = static_cast<uint32_t>(std::max(0, num(d, "height", 0)));
+    const int w = static_cast<int>(s.width), h = static_cast<int>(s.height);
+    s.originX = num(d, "xoffset", 0);
+    s.originY = num(d, "yoffset", 0);
+    s.transparent = true;
+    s.playbackSpeed = static_cast<float>(member(rt, d, "frame_speed", 30));
+    s.playbackSpeedType = static_cast<uint32_t>(num(d, "frame_type", 0));
+    for (const Value& f : elements(memberValue(rt, d, "frames"))) {
+        size_t page = static_cast<size_t>(std::max(0, num(f, "tp", 0)));
+        if (page >= pages.size()) continue;
+        TexturePageItem t{};
+        t.texture = static_cast<int16_t>(pages[page]);
+        t.srcX = static_cast<uint16_t>(num(f, "x", 0));
+        t.srcY = static_cast<uint16_t>(num(f, "y", 0));
+        t.srcW = static_cast<uint16_t>(num(f, "w", w));
+        t.srcH = static_cast<uint16_t>(num(f, "h", h));
+        t.tgtX = static_cast<uint16_t>(num(f, "x_offset", 0));
+        t.tgtY = static_cast<uint16_t>(num(f, "y_offset", 0));
+        t.tgtW = static_cast<uint16_t>(num(f, "crop_width", t.srcW));
+        t.tgtH = static_cast<uint16_t>(num(f, "crop_height", t.srcH));
+        t.boundW = static_cast<uint16_t>(num(f, "original_width", w));
+        t.boundH = static_cast<uint16_t>(num(f, "original_height", h));
+        // Its pixels, for collision masks and sprite_save.
+        const auto& p = G.pages()[static_cast<size_t>(pages[page])];
+        std::vector<uint8_t> px(static_cast<size_t>(t.srcW) * t.srcH * 4, 0);
+        for (int y = 0; y < t.srcH && t.srcY + y < p.h; y++)
+            if (t.srcX < p.w)
+                std::copy_n(&p.pixels[(static_cast<size_t>(t.srcY + y) * p.w + t.srcX) * 4],
+                            static_cast<size_t>(std::min<int>(t.srcW, p.w - t.srcX)) * 4, &px[static_cast<size_t>(y) * t.srcW * 4]);
+        int32_t item = static_cast<int32_t>(rt.dw.tpag.size());
+        g_framePixels[item] = std::move(px);
+        rt.dw.tpag.push_back(t);
+        s.frames.push_back(item);
+    }
+    s.marginLeft = num(d, "bbox_left", 0);
+    s.marginTop = num(d, "bbox_top", 0);
+    s.marginRight = num(d, "bbox_right", w - 1);
+    s.marginBottom = num(d, "bbox_bottom", h - 1);
+    std::vector<Value> masks = elements(memberValue(rt, d, "masks"));
+    if (Value one = memberValue(rt, d, "mask"); one.isArray()) masks = {one};
+    for (const Value& m : masks) {  // a number per pixel
+        const int stride = (w + 7) / 8;
+        g_masks.emplace_back(static_cast<size_t>(stride) * h, 0);
+        std::vector<Value> bits = elements(m);
+        for (size_t i = 0; i < bits.size() && i < static_cast<size_t>(w) * h; i++)
+            if (bits[i].truthy()) g_masks.back()[i / w * stride + i % w / 8] |= static_cast<uint8_t>(0x80 >> (i % w % 8));
+        s.masks.push_back(g_masks.back().data());
+    }
+    s.colKind = !s.masks.empty() ? 1 : member(rt, d, "rotated_bounds", 0) > 0 ? 2 : 0;
+    if (Value n = memberValue(rt, d, "nineslice"); n.isObject()) {
+        s.nineSlice.enabled = true;
+        s.nineSlice.left = num(n, "left", 0);
+        s.nineSlice.top = num(n, "top", 0);
+        s.nineSlice.right = num(n, "right", 0);
+        s.nineSlice.bottom = num(n, "bottom", 0);
+        const char* modes[5] = {"tilemode_left", "tilemode_top", "tilemode_right", "tilemode_bottom", "tilemode_centre"};
+        for (int i = 0; i < 5; i++) s.nineSlice.modes[i] = num(n, modes[i], 0);
+    }
+}
+GMFN(texturegroup_add) {  // (name, file, buffer or array of them, struct or JSON)
+    const std::string name = S(0);
+    for (auto& g : rt.dw.textureGroups)
+        if (g.name == name) {
+            rt.vm.error("texturegroup_add: a texture group called " + name + " already exists");
+            return Value();
+        }
+    Value info = ARG(2);
+    bool ok = true;
+    if (info.isString()) info = jsonToValue(rt, info.str(), ok);
+    Value sprites = memberValue(rt, info, "sprites");
+    if (!ok || !sprites.isObject()) {
+        rt.vm.error("texturegroup_add: the sprite data has no \"sprites\"");
+        return Value();
+    }
+    std::vector<Value> sources = ARG(1).isArray() ? elements(ARG(1)) : std::vector<Value>{ARG(1)};
+    TextureGroup g;
+    g.name = name;
+    g.added = true;
+    std::vector<int> pages;
+    for (const Value& from : sources) {
+        std::vector<uint8_t> data, px;
+        if (from.isString()) {
+            if (FILE* f = std::fopen(rt.files->readPath(from.str()).c_str(), "rb")) {
+                uint8_t part[65536];
+                size_t n;
+                while ((n = std::fread(part, 1, sizeof part, f)) > 0) data.insert(data.end(), part, part + n);
+                std::fclose(f);
+            }
+        } else if (std::vector<uint8_t>* b = bufferBytes(from.toInt())) {
+            data = *b;
+        }
+        int w = 1, h = 1;
+        if (!loadImage(data, px, w, h)) {
+            rt.log("texturegroup_add: can't read the picture %s", from.toString().c_str());
+            w = h = 1;
+            px.assign(4, 0);
+        }
+        pages.push_back(G.addPage(w, h, std::move(px)));
+    }
+    g.pages.assign(pages.begin(), pages.end());
+    sprites.obj()->inst->vars.forEachInOrder([&](int32_t id, const Value& d) {
+        Sprite s;
+        g_names.push_back(std::string(rt.vm.varName(id)));
+        s.name = g_names.back();
+        describeSprite(rt, d, pages, s);
+        // A sprite of that name stays as it is, but its name now finds the new one.
+        g.sprites.push_back(static_cast<int32_t>(rt.dw.sprites.size()));
+        rt.dw.sprites.push_back(s);
+    });
+    rt.dw.textureGroups.push_back(std::move(g));
+    return Value();
+}
+GMFN(texturegroup_delete) {  // (name): only groups texturegroup_add made
+    const std::string name = S(0);
+    for (size_t i = 0; i < rt.dw.textureGroups.size(); i++) {
+        TextureGroup& g = rt.dw.textureGroups[i];
+        if (!g.added || g.name != name) continue;
+        for (int32_t id : g.sprites) {
+            Sprite gone;
+            gone.deleted = true;
+            for (int32_t item : rt.dw.sprites[id].frames) g_framePixels.erase(item);
+            rt.dw.sprites[id] = gone;
+        }
+        for (int32_t page : g.pages) G.removePage(page);
+        rt.dw.textureGroups.erase(rt.dw.textureGroups.begin() + static_cast<long>(i));
+        return yesNo(true);
+    }
+    return yesNo(false);
+}
+
 // ---- surface pixels
 GMFN(surface_getpixel) {  // colour (BGR) at x, y
     std::vector<uint8_t> px;
@@ -445,7 +740,7 @@ GMFN(surface_save_part) {  // (surface, fname, x, y, w, h)
 // application surface, or the screen when the game turned it off).
 static bool screenPixels(Runner& rt, int x, int y, int w, int h, std::vector<uint8_t>& px, int& outW, int& outH) {
     int app = G.applicationSurface();
-    if (G.surfaceExists(app)) {
+    if (G.surfaceExists(app) && !G.drawingGui()) {
         if (w < 0) w = G.surfaceWidth(app), h = G.surfaceHeight(app);
         outW = w, outH = h;
         return G.readSurface(app, x, y, w, h, px);
@@ -490,6 +785,7 @@ void registerSpriteBuiltins(Runner& rt) {
     GMREG(sprite_get_speed); GMREG(sprite_get_speed_type); GMREG(sprite_set_speed); GMREG(sprite_get_bbox_mode);
     GMREG(sprite_set_bbox_mode); GMREG(sprite_set_bbox); GMREG(sprite_collision_mask); GMREG(sprite_save);
     GMREG(sprite_save_strip); GMREG(sprite_set_alpha_from_sprite); GMREG(sprite_get_tpe);
+    GMREG(sprite_get_convex_hull); GMREG(texturegroup_add); GMREG(texturegroup_delete);
     GMREG(surface_getpixel); GMREG(surface_getpixel_ext); GMREG(buffer_get_surface); GMREG(buffer_set_surface);
     GMREG(surface_save); GMREG(surface_save_part);
 }

@@ -8,6 +8,7 @@
 #include "runtime/Builtins.h"
 #include "runtime/Graphics.h"
 #include "runtime/Stores.h"
+#include "runtime/UILayers.h"
 
 namespace gm {
 namespace {
@@ -81,7 +82,10 @@ GMFN(layer_get_all) {
     std::vector<const Layer*> sorted;
     for (auto& L : rt.layers)
         if (!L.dynamic) sorted.push_back(&L);
-    std::stable_sort(sorted.begin(), sorted.end(), [](const Layer* a, const Layer* b) { return a->depth < b->depth; });
+    std::stable_sort(sorted.begin(), sorted.end(), [](const Layer* a, const Layer* b) {
+        const bool ui = a->space != Layer::Room, ui2 = b->space != Layer::Room;  // UI layers come first
+        return ui != ui2 ? ui : a->depth < b->depth;
+    });
     std::vector<int32_t> ids;
     for (const Layer* L : sorted) ids.push_back(L->id);
     return idList(ids, true);
@@ -101,7 +105,12 @@ GMFN(layer_depth) {
     }
     return Value();
 }
-GMFN(layer_set_visible) { if (Layer* L = layerArg(rt, args, argc, 0)) L->visible = B(1); return Value(); }
+GMFN(layer_set_visible) {
+    Layer* L = layerArg(rt, args, argc, 0);
+    if (L && L->space != Layer::Room) rt.ui->setVisible(*L, B(1));
+    else if (L) L->visible = B(1);
+    return Value();
+}
 GMFN(layer_get_visible) { Layer* L = layerArg(rt, args, argc, 0); return boolV(L && L->visible); }
 // layer_script_begin/end(layer, script): a function or script index; -1 removes it.
 static Value layerScriptValue(Runner& rt, const Value& v) {
@@ -221,10 +230,32 @@ GMFN(layer_get_fx) {
 GMFN(layer_clear_fx) { if (Layer* L = layerArg(rt, args, argc, 0)) L->fx = Value(); return Value(); }
 GMFN(layer_enable_fx) { if (Layer* L = layerArg(rt, args, argc, 0)) L->fxEnabled = B(1); return Value(); }
 GMFN(layer_fx_is_enabled) { Layer* L = layerArg(rt, args, argc, 0); return boolV(L && L->fxEnabled); }
-GMFN(layer_x) { if (Layer* L = layerArg(rt, args, argc, 0)) L->x = D(1); return Value(); }
-GMFN(layer_y) { if (Layer* L = layerArg(rt, args, argc, 0)) L->y = D(1); return Value(); }
-GMFN(layer_get_x) { Layer* L = layerArg(rt, args, argc, 0); return Value(L ? L->x : 0.0); }
-GMFN(layer_get_y) { Layer* L = layerArg(rt, args, argc, 0); return Value(L ? L->y : 0.0); }
+// A UI layer's position moves its panels, at the next layout.
+static double* layerPosition(Runner& rt, Value* args, int argc, bool vertical) {
+    Layer* L = layerArg(rt, args, argc, 0);
+    if (!L) return nullptr;
+    if (UILayers::UILayer* u = L->space == Layer::Room ? nullptr : rt.ui->byLayer(L->id)) return vertical ? &u->y : &u->x;
+    return vertical ? &L->y : &L->x;
+}
+GMFN(layer_x) { if (double* x = layerPosition(rt, args, argc, false)) *x = D(1); return Value(); }
+GMFN(layer_y) { if (double* y = layerPosition(rt, args, argc, true)) *y = D(1); return Value(); }
+GMFN(layer_get_x) { double* x = layerPosition(rt, args, argc, false); return Value(x ? *x : 0.0); }
+GMFN(layer_get_y) { double* y = layerPosition(rt, args, argc, true); return Value(y ? *y : 0.0); }
+// The panel item of an element on a UI layer, which the element is laid out from (null elsewhere).
+static FlexItem* uiItem(Runner& rt, const LayerElement* e) {
+    const Layer* L = rt.layerById(e->layer);
+    return L && L->space != Layer::Room ? rt.ui->itemOf(*e) : nullptr;
+}
+// layer_sprite_x and the like: on a UI layer the element's offset in its panel changes instead.
+static void moveElement(Runner& rt, LayerElement* e, double to, double LayerElement::*at, double FlexItem::*offset) {
+    FlexItem* it = uiItem(rt, e);
+    if (it) it->*offset += to - e->*at;
+    else e->*at = to;
+}
+static void scaleText(Runner& rt, LayerElement* e, double to, double LayerElement::*scale, double FlexItem::*own) {
+    if (FlexItem* it = uiItem(rt, e)) it->*own = to;
+    else e->*scale = to;
+}
 GMFN(layer_hspeed) { if (Layer* L = layerArg(rt, args, argc, 0)) L->hspeed = D(1); return Value(); }
 GMFN(layer_vspeed) { if (Layer* L = layerArg(rt, args, argc, 0)) L->vspeed = D(1); return Value(); }
 GMFN(layer_get_hspeed) { Layer* L = layerArg(rt, args, argc, 0); return Value(L ? L->hspeed : 0.0); }
@@ -257,7 +288,10 @@ GMFN(layer_instance_get_instance) {
     LayerElement* e = elementOf(rt, args, argc, 0, ElementType::Instance);
     return e ? refV(RefKind::Instance, e->instance) : Value(-4.0);
 }
-GMFN(layer_get_type) { return Value(layerArg(rt, args, argc, 0) ? 0.0 : -1.0); }  // 1: a UI layer
+GMFN(layer_get_type) {  // layer_type_room, _ui_viewports, _ui_display
+    Layer* L = layerArg(rt, args, argc, 0);
+    return Value(!L ? -1.0 : L->space == Layer::Room ? 1.0 : static_cast<double>(L->space));
+}
 GMFN(layer_add_instance) {
     Layer* L = layerArg(rt, args, argc, 0);
     Instance* inst = rt.findById(I(1));
@@ -405,8 +439,8 @@ SPR_SET(layer_sprite_yscale, e->yscale = D(1))
 SPR_SET(layer_sprite_angle, e->angle = D(1))
 SPR_SET(layer_sprite_blend, e->blend = C(1))
 SPR_SET(layer_sprite_alpha, e->alpha = D(1))
-SPR_SET(layer_sprite_x, e->x = D(1))
-SPR_SET(layer_sprite_y, e->y = D(1))
+SPR_SET(layer_sprite_x, moveElement(rt, e, D(1), &LayerElement::x, &FlexItem::x))
+SPR_SET(layer_sprite_y, moveElement(rt, e, D(1), &LayerElement::y, &FlexItem::y))
 SPR_GET(layer_sprite_get_sprite, refV(RefKind::Sprite, e->sprite), -1.0)
 SPR_GET(layer_sprite_get_index, e->index, -1.0)
 SPR_GET(layer_sprite_get_speed, e->speed, 0.0)
@@ -494,10 +528,10 @@ GMFN(layer_text_destroy) {
         (void)t;                                                           \
         return Value(expr);                                                \
     }
-TEXT_SET(layer_text_x, e->x = D(1))
-TEXT_SET(layer_text_y, e->y = D(1))
-TEXT_SET(layer_text_xscale, e->xscale = D(1))
-TEXT_SET(layer_text_yscale, e->yscale = D(1))
+TEXT_SET(layer_text_x, moveElement(rt, e, D(1), &LayerElement::x, &FlexItem::x))
+TEXT_SET(layer_text_y, moveElement(rt, e, D(1), &LayerElement::y, &FlexItem::y))
+TEXT_SET(layer_text_xscale, scaleText(rt, e, D(1), &LayerElement::xscale, &FlexItem::xscale))
+TEXT_SET(layer_text_yscale, scaleText(rt, e, D(1), &LayerElement::yscale, &FlexItem::yscale))
 TEXT_SET(layer_text_angle, e->angle = D(1))
 TEXT_SET(layer_text_blend, e->blend = C(1))
 TEXT_SET(layer_text_alpha, e->alpha = D(1))

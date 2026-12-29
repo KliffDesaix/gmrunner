@@ -4,7 +4,8 @@
 // Sockets that aren't "raw" speak GameMaker's own protocol. A server greets a client with
 // "GM:Studio-Connect" (zero-terminated), the client answers with 16 bytes, the server with 12, and
 // from then on every packet has a header: a magic number, 12 (its own size) and the packet's size.
-// Web sockets (network_socket_ws, _wss) and Bluetooth aren't supported.
+// Web sockets (network_socket_ws) carry the same in their messages, or with the raw functions one
+// message per call. Encrypted ones (wss://) and Bluetooth aren't supported.
 #ifndef _WIN32
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -25,6 +26,7 @@
 #include <cstring>
 
 #include "runtime/Builtins.h"
+#include "util/Hash.h"
 
 namespace gm {
 
@@ -32,9 +34,10 @@ namespace gm {
 namespace {
 
 constexpr uint32_t EV_NETWORKING = 68;
-enum { SOCKET_TCP = 0, SOCKET_UDP = 1 };
+enum { SOCKET_TCP = 0, SOCKET_UDP = 1, SOCKET_WS = 6, SOCKET_WSS = 7 };
 enum { NET_CONNECT = 1, NET_DISCONNECT = 2, NET_DATA = 3, NET_NON_BLOCKING_CONNECT = 4 };
-enum { CONFIG_CONNECT_TIMEOUT = 0, CONFIG_NON_BLOCKING = 1 };
+enum { CONFIG_CONNECT_TIMEOUT = 0, CONFIG_NON_BLOCKING = 1, CONFIG_AVOID_TIME_WAIT = 4 };
+enum { SEND_BINARY = 1, SEND_TEXT = 2 };
 constexpr char kGreeting[] = "GM:Studio-Connect";  // sent with its final zero
 constexpr uint32_t kAnswer[4] = {0xCAFEBABE, 0xDEADB00B, 16, 0};
 constexpr uint32_t kWelcome[3] = {0xDEAFBEAD, 0xF00DBEEB, 12};
@@ -46,6 +49,16 @@ struct Socket {
     bool listening = false;  // a TCP server
     bool raw = false;
     bool blocking = false;   // network_connect waits for it, so there is no event
+    // Web sockets: the HTTP request that opens one, then messages in frames.
+    struct Message {
+        std::string data;
+        int type = SEND_BINARY;
+    };
+    bool web = false, webOpen = false;
+    std::string wire;        // what has arrived and isn't a whole message yet
+    std::string request;     // a client's: the path and server it asks for
+    Message part;            // a message in several frames
+    std::vector<Message> messages;
     enum { Idle, Connecting, Greeting, Welcome, Answer, Open, Failed } state = Idle;
     int server = -1;         // for the clients of a server: its id
     int maxClients = 0;
@@ -133,6 +146,117 @@ std::string packet(const std::string& data) {
     return words(header) + data;
 }
 
+// ---- web sockets (RFC 6455)
+constexpr size_t kMaxMessage = 64u << 20;  // GameMaker's own limit
+
+std::string webAnswerKey(const std::string& key) {
+    const std::string text = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    const std::string hex = sha1Hex(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    uint8_t raw[21] = {};
+    for (size_t i = 0; i < 20; i++) raw[i] = static_cast<uint8_t>(std::stoi(hex.substr(i * 2, 2), nullptr, 16));
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < 21; i += 3) {
+        uint32_t v = raw[i] << 16 | raw[i + 1] << 8 | raw[i + 2];
+        for (int shift = 18; shift >= 0; shift -= 6) out += digits[v >> shift & 63];
+    }
+    out.back() = '=';  // 20 bytes: the last one is padding
+    return out;
+}
+// Clients mask what they send; the mask only has to vary.
+std::string webFrame(const Socket& s, int opcode, const std::string& data) {
+    static uint32_t mask = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const bool client = s.server < 0;
+    std::string f(1, static_cast<char>(0x80 | opcode));
+    const size_t n = data.size();
+    const int bit = client ? 0x80 : 0;
+    if (n < 126) {
+        f += static_cast<char>(bit | static_cast<int>(n));
+    } else {
+        const int bytes = n < 65536 ? 2 : 8;
+        f += static_cast<char>(bit | (bytes == 2 ? 126 : 127));
+        for (int i = bytes - 1; i >= 0; i--) f += static_cast<char>(static_cast<uint64_t>(n) >> (8 * i) & 0xFF);
+    }
+    if (!client) return f + data;
+    mask = mask * 1664525u + 1013904223u;
+    char key[4];
+    std::memcpy(key, &mask, 4);
+    f.append(key, 4);
+    const size_t at = f.size();
+    f += data;
+    for (size_t i = 0; i < n; i++) f[at + i] = static_cast<char>(f[at + i] ^ key[i & 3]);
+    return f;
+}
+// The value of a header of an HTTP request or answer.
+std::string header(const std::string& http, const std::string& name) {
+    auto lower = [](std::string t) {
+        for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return t;
+    };
+    size_t at = lower(http).find("\r\n" + lower(name) + ":");
+    if (at == std::string::npos) return {};
+    at = http.find_first_not_of(" \t", at + name.size() + 3);
+    std::string v = http.substr(at, http.find("\r\n", at) - at);
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+    return v;
+}
+constexpr char kWebKey[] = "Z21SdW5uZXIgd2Vic29ja2V0";  // ours: any 16 bytes will do
+std::string webRequest(const std::string& path, const std::string& host) {
+    return "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           "Sec-WebSocket-Key: " + std::string(kWebKey, 22) + "==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+}
+// Takes the messages out of what has arrived; false when the other side doesn't keep to the protocol
+// or has closed the connection.
+bool webReceive(Socket& s) {
+    if (!s.webOpen) {
+        size_t end = s.wire.find("\r\n\r\n");
+        if (end == std::string::npos) return s.wire.size() < 65536;
+        std::string http = s.wire.substr(0, end + 2);
+        s.wire.erase(0, end + 4);
+        if (s.server >= 0) {
+            std::string key = header(http, "Sec-WebSocket-Key");
+            if (http.compare(0, 4, "GET ") != 0 || key.empty()) return false;
+            s.out += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     "Sec-WebSocket-Accept: " + webAnswerKey(key) + "\r\n\r\n";
+        } else if (http.compare(0, 12, "HTTP/1.1 101") != 0 ||
+                   header(http, "Sec-WebSocket-Accept") != webAnswerKey(std::string(kWebKey, 22) + "==")) {
+            return false;
+        }
+        s.webOpen = true;
+        if (s.server >= 0 && !s.raw) s.out += webFrame(s, 2, std::string(kGreeting, sizeof kGreeting));
+    }
+    for (;;) {
+        if (s.wire.size() < 2) return true;
+        auto byte = [&](size_t i) { return static_cast<uint8_t>(s.wire[i]); };
+        const bool last = byte(0) & 0x80, masked = byte(1) & 0x80;
+        const int opcode = byte(0) & 15;
+        uint64_t n = byte(1) & 127;
+        size_t at = 2;
+        if (n > 125) {
+            const size_t bytes = n == 126 ? 2 : 8;
+            if (s.wire.size() < at + bytes) return true;
+            n = 0;
+            for (size_t i = 0; i < bytes; i++) n = n << 8 | byte(at++);
+        }
+        if (n > kMaxMessage || n + s.part.data.size() > kMaxMessage) return false;
+        if (s.wire.size() < at + (masked ? 4 : 0) + n) return true;
+        std::string data = s.wire.substr(at + (masked ? 4 : 0), static_cast<size_t>(n));
+        if (masked)
+            for (size_t i = 0; i < data.size(); i++) data[i] = static_cast<char>(data[i] ^ s.wire[at + (i & 3)]);
+        s.wire.erase(0, at + (masked ? 4 : 0) + static_cast<size_t>(n));
+        if (opcode == 8) return false;  // closed
+        if (opcode == 9) s.out += webFrame(s, 10, data);
+        if (opcode > 2) continue;
+        if (opcode) s.part = Socket::Message{{}, opcode == 1 ? SEND_TEXT : SEND_BINARY};
+        s.part.data += data;
+        if (last) s.messages.push_back(std::move(s.part)), s.part = Socket::Message();
+    }
+}
+// Sends data the way the socket does.
+void put(Socket& s, const std::string& data, int type = SEND_BINARY) {
+    s.out += s.web ? webFrame(s, type == SEND_TEXT ? 1 : 2, data) : data;
+}
+
 void event(Runner& rt, int type, int id, const std::string& ip, int port,
            std::vector<std::pair<std::string, Value>> more = {}) {
     // A server's events have the server's port, and the other side's as "other_port".
@@ -144,34 +268,37 @@ void event(Runner& rt, int type, int id, const std::string& ip, int port,
     }
     std::vector<std::pair<std::string, Value>> fields = {{"type", Value(static_cast<double>(type))},
                                                          {"id", Value(static_cast<double>(id))},
-                                                         {"ip", Value(gTypedRefs && s && s->type == SOCKET_TCP ? "::ffff:" + ip : ip)},
+                                                         {"ip", Value(gTypedRefs && s && s->type != SOCKET_UDP ? "::ffff:" + ip : ip)},
                                                          {"port", Value(static_cast<double>(port))}};
     for (auto& f : more) fields.push_back(std::move(f));
     rt.queueAsync(EV_NETWORKING, std::move(fields));
 }
-void dataEvent(Runner& rt, int id, const std::string& ip, int port, const std::string& data) {
+void dataEvent(Runner& rt, int id, const std::string& ip, int port, const std::string& data, int messageType = 0) {
     int b = bufferCreateWith(std::vector<uint8_t>(data.begin(), data.end()), 0, 1);  // buffer_fixed
-    event(rt, NET_DATA, id, ip, port,
-          {{"buffer", refV(RefKind::Buffer, b)}, {"size", Value(static_cast<double>(data.size()))}});
+    std::vector<std::pair<std::string, Value>> more = {{"buffer", refV(RefKind::Buffer, b)},
+                                                       {"size", Value(static_cast<double>(data.size()))}};
+    if (messageType) more.push_back({"message_type", Value(static_cast<double>(messageType))});
+    event(rt, NET_DATA, id, ip, port, std::move(more));
     rt.temporaryBuffers.push_back(b);
 }
 // Passes on the packets (or, if the other side doesn't use the header, the bytes) that have arrived.
-void deliver(Runner& rt, int id, Socket& s, std::string& in, const std::string& ip, int port) {
+void deliver(Runner& rt, int id, Socket& s, std::string& in, const std::string& ip, int port,
+             int messageType = 0) {
     while (!in.empty()) {
         if (s.raw) {
-            dataEvent(rt, id, ip, port, in);
+            dataEvent(rt, id, ip, port, in, messageType);
             in.clear();
             return;
         }
-        if (in.size() < kHeader && s.type == SOCKET_TCP) return;
+        if (in.size() < kHeader && s.type != SOCKET_UDP) return;
         if (in.size() < kHeader || u32(in, 0) != kPacket || u32(in, 4) != kHeader) {
-            dataEvent(rt, id, ip, port, in);
+            dataEvent(rt, id, ip, port, in, messageType);
             in.clear();
             return;
         }
         size_t size = u32(in, 8);
         if (in.size() - kHeader < size) return;  // the rest is still on its way
-        dataEvent(rt, id, ip, port, in.substr(kHeader, size));
+        dataEvent(rt, id, ip, port, in.substr(kHeader, size), messageType);
         in.erase(0, kHeader + size);
     }
 }
@@ -202,7 +329,7 @@ bool handshake(Runner& rt, int id, Socket& s) {
                 return false;
             }
             s.in.erase(0, sizeof kGreeting);
-            s.out += words(kAnswer);
+            put(s, words(kAnswer));
             s.state = Socket::Welcome;
             return true;
         case Socket::Answer:  // the server waits for the client's
@@ -212,7 +339,7 @@ bool handshake(Runner& rt, int id, Socket& s) {
                 return false;
             }
             s.in.erase(0, sizeof kAnswer);
-            s.out += words(kWelcome);
+            put(s, words(kWelcome));
             clientArrived(rt, id, s);
             return true;
         case Socket::Welcome:
@@ -246,10 +373,12 @@ void acceptClients(int id) {
         c->fd = fd;
         c->server = id;
         c->raw = g_sockets[id]->raw;
+        c->type = g_sockets[id]->type;
+        c->web = g_sockets[id]->web;
         c->ip = ipOf(a);
         c->port = ntohs(a.sin_port);
         c->state = Socket::Answer;
-        if (!c->raw) c->out.assign(kGreeting, sizeof kGreeting);
+        if (!c->raw && !c->web) c->out.assign(kGreeting, sizeof kGreeting);
         add(std::move(c));
     }
 }
@@ -273,24 +402,37 @@ void updateTcp(Runner& rt, int id, Socket& s) {
         int error = 0;
         socklen_t len = sizeof error;
         getsockopt(s.fd, SOL_SOCKET, SO_ERROR, &error, &len);
-        if (error || s.raw) connected(rt, id, s, !error);
+        if (error || (s.raw && !s.web)) connected(rt, id, s, !error);
         else s.state = Socket::Greeting;
+        if (!error && s.web) s.out += s.request;
     }
-    if (s.state == Socket::Answer && s.raw) clientArrived(rt, id, s);
+    if (s.state == Socket::Answer && s.raw && !s.web) clientArrived(rt, id, s);
     if (s.state == Socket::Idle || s.state == Socket::Failed) return;
     bool ended = false;
     char buf[16384];
     for (;;) {
         ssize_t n = recv(s.fd, buf, sizeof buf, 0);
         if (n > 0) {
-            s.in.append(buf, static_cast<size_t>(n));
+            (s.web ? s.wire : s.in).append(buf, static_cast<size_t>(n));
             continue;
         }
         ended = n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
         break;
     }
-    while (handshake(rt, id, s)) {}
-    if (s.state == Socket::Open) deliver(rt, id, s, s.in, s.ip, s.port);
+    if (s.web) {
+        ended = !webReceive(s) || ended;
+        if (s.webOpen && s.raw && s.state == Socket::Greeting) connected(rt, id, s, true);
+        if (s.webOpen && s.raw && s.state == Socket::Answer) clientArrived(rt, id, s);
+        for (Socket::Message& m : s.messages) {  // the handshake, then packets; raw: each as it is
+            s.in += m.data;
+            while (!s.raw && handshake(rt, id, s)) {}
+            if (s.state == Socket::Open) deliver(rt, id, s, s.in, s.ip, s.port, m.type);
+        }
+        s.messages.clear();
+    } else {
+        while (handshake(rt, id, s)) {}
+        if (s.state == Socket::Open) deliver(rt, id, s, s.in, s.ip, s.port);
+    }
     flush(s);
     if (!ended) return;
     // Only servers hear of it; a client notices when it can't send any more.
@@ -323,11 +465,12 @@ std::string bufferPart(Value* args, int argc, int buffer, int size) {
 }
 
 int createServer(int type, int port, int maxClients, bool raw) {
-    if (type != SOCKET_TCP && type != SOCKET_UDP) return -1;
+    if (type != SOCKET_TCP && type != SOCKET_UDP && type != SOCKET_WS) return -1;
     auto s = std::make_unique<Socket>();
     s->type = type;
     s->raw = raw;
-    s->listening = type == SOCKET_TCP;
+    s->web = type == SOCKET_WS;
+    s->listening = type != SOCKET_UDP;
     s->maxClients = maxClients;
     s->port = port;
     s->fd = openSocket(type);
@@ -336,10 +479,32 @@ int createServer(int type, int port, int maxClients, bool raw) {
     return add(std::move(s));
 }
 
-int connectSocket(Runner& rt, int id, const std::string& host, int port, bool raw, bool wait) {
+int connectSocket(Runner& rt, int id, std::string host, int port, bool raw, bool wait) {
     Socket* s = at(id);
     sockaddr_in a;
     if (!s || s->listening) return -1;
+    if (s->web) {  // [ws://]host[:port][/path], a port given apart from it first
+        bool secure = s->type == SOCKET_WSS || host.compare(0, 6, "wss://") == 0;
+        if (size_t scheme = host.find("://"); scheme != std::string::npos) host.erase(0, scheme + 3);
+        std::string path = "/";
+        if (size_t slash = host.find('/'); slash != std::string::npos) path = host.substr(slash), host.erase(slash);
+        if (size_t colon = host.rfind(':'); colon != std::string::npos && host.find(']') == std::string::npos) {
+            if (!port) port = std::atoi(host.c_str() + colon + 1);
+            host.erase(colon);
+        }
+        if (!port) port = secure ? 443 : 80;
+        s->request = webRequest(path, port == 80 ? host : host + ":" + std::to_string(port));
+        s->wire.clear();
+        s->messages.clear();
+        s->part = Socket::Message();
+        s->webOpen = false;
+        if (secure) {
+            rt.log("network_connect: encrypted web sockets (wss://) aren't supported");
+            s->ip = host, s->port = port, s->blocking = wait;
+            connected(rt, id, *s, false);
+            return wait ? -1 : id;
+        }
+    }
     bool found = resolve(host, port, a);
     s->raw = raw;
     s->ip = found ? ipOf(a) : host;
@@ -378,11 +543,11 @@ int connectSocket(Runner& rt, int id, const std::string& host, int port, bool ra
     return -1;
 }
 
-int sendOn(int id, const std::string& data) {
+int sendOn(int id, const std::string& data, int messageType = SEND_BINARY) {
     Socket* s = at(id);
     if (!s || s->listening || s->state != Socket::Open) return -1;
     if (s->type == SOCKET_UDP) return static_cast<int>(send(s->fd, data.data(), data.size(), kSendFlags));
-    s->out += data;
+    put(*s, data, messageType);
     flush(*s);
     return static_cast<int>(data.size());
 }
@@ -398,9 +563,10 @@ int sendTo(int id, const std::string& host, int port, const std::string& data) {
 static Value idValue(int id) { return Value(static_cast<double>(id)); }
 
 GMFN(network_create_socket) {
-    if (I(0) != SOCKET_TCP && I(0) != SOCKET_UDP) return idValue(-1);
+    if (I(0) != SOCKET_TCP && I(0) != SOCKET_UDP && I(0) != SOCKET_WS && I(0) != SOCKET_WSS) return idValue(-1);
     auto s = std::make_unique<Socket>();
     s->type = I(0);
+    s->web = I(0) >= SOCKET_WS;
     s->fd = openSocket(s->type);
     return idValue(s->fd < 0 ? -1 : add(std::move(s)));
 }
@@ -418,8 +584,16 @@ GMFN(network_connect) { return idValue(connectSocket(rt, I(0), S(1), I(2), false
 GMFN(network_connect_raw) { return idValue(connectSocket(rt, I(0), S(1), I(2), true, !g_nonBlocking)); }
 GMFN(network_connect_async) { return idValue(connectSocket(rt, I(0), S(1), I(2), false, false)); }
 GMFN(network_connect_raw_async) { return idValue(connectSocket(rt, I(0), S(1), I(2), true, false)); }
-GMFN(network_send_packet) { return idValue(sendOn(I(0), packet(bufferPart(args, argc, 1, 2)))); }
-GMFN(network_send_raw) { return idValue(sendOn(I(0), bufferPart(args, argc, 1, 2))); }
+GMFN(network_send_packet) {  // the bytes sent: with the header, but not on web sockets
+    const std::string data = bufferPart(args, argc, 1, 2);
+    const Socket* s = at(I(0));
+    const bool web = s && s->web;
+    const int sent = sendOn(I(0), packet(data));
+    return idValue(web && sent >= 0 ? static_cast<int>(data.size()) : sent);
+}
+GMFN(network_send_raw) {  // (socket, buffer, size, [network_send_text for web sockets])
+    return idValue(sendOn(I(0), bufferPart(args, argc, 1, 2), argc > 3 && I(3) == SEND_TEXT ? SEND_TEXT : SEND_BINARY));
+}
 GMFN(network_send_udp) { return idValue(sendTo(I(0), S(1), I(2), packet(bufferPart(args, argc, 3, 4)))); }
 GMFN(network_send_udp_raw) { return idValue(sendTo(I(0), S(1), I(2), bufferPart(args, argc, 3, 4))); }
 GMFN(network_send_broadcast) {  // (socket, port, buffer, size)
@@ -439,6 +613,10 @@ GMFN(network_resolve) {
 GMFN(network_set_config) {
     if (I(0) == CONFIG_CONNECT_TIMEOUT) g_timeout = std::max(0, I(1));
     if (I(0) == CONFIG_NON_BLOCKING) g_nonBlocking = B(1);
+    if (Socket* s = I(0) == CONFIG_AVOID_TIME_WAIT ? at(I(1)) : nullptr) {
+        linger now{1, 0};
+        setsockopt(s->fd, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+    }
     return Value();
 }
 GMFN(network_set_timeout) { GM_UNUSED_FN_ARGS; return Value(); }  // nothing waits, so nothing times out

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace gm {
 
@@ -28,6 +29,20 @@ struct SequenceStore {
     void elementRemoved(int32_t id);
     // Leaving a room: a non-persistent room's sequences go with it.
     void roomEnd(bool persistent);
+
+    // For game_save: how far an element has played, and the instances its tracks control.
+    struct Playback {
+        double head = 0, lastHead = 0, dir = 1, speedScale = 1, volume = 1;
+        bool paused = false, finished = false, hasPlayed = false;
+        struct Controlled {
+            uint64_t track = 0;
+            int32_t instance = -1;
+            bool owned = true;
+        };
+        std::vector<Controlled> instances;
+    };
+    Playback playback(int32_t element) const;
+    void restore(int32_t element, int32_t sequence, const Playback& p);
 
     struct Impl;
     std::unique_ptr<Impl> impl;

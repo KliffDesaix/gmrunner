@@ -73,12 +73,6 @@ struct Texture {
     std::string externalFile;                    // dynamic texture groups: its file next to the data
 };
 
-// A texture group (TGIN, 2.3+): its pages and the assets drawn from them.
-struct TextureGroup {
-    std::string name;
-    std::vector<int32_t> pages, sprites, fonts, tilesets;
-};
-
 // Nine-slice drawing (2.3.2+): fixed-size borders, and per slice (left, top, right, bottom,
 // centre) a tile mode: 0 stretch, 1 repeat, 2 mirror, 3 blank repeat (once, then empty), 4 hide.
 struct NineSlice {
@@ -103,6 +97,13 @@ struct Sprite {
     NineSlice nineSlice;
     std::vector<int32_t> frames;    // indices into DataWin::tpag
     std::vector<const uint8_t*> masks;  // 1bpp, ((width+7)/8) bytes per row, all of the image
+};
+
+// A texture group (TGIN, 2.3+): its pages and the assets drawn from them.
+struct TextureGroup {
+    std::string name;
+    std::vector<int32_t> pages, sprites, fonts, tilesets;
+    bool added = false;  // texturegroup_add
 };
 
 // A skeleton sprite's data as stored (read by the skeleton module, runtime/SkeletonSprites.h);
@@ -332,6 +333,34 @@ struct Room {
     std::vector<RoomLayer> layers;  // GMS2
 };
 
+// UI layers (2024+): a tree of flex panels with instances, sprites, sequences and texts in them,
+// shared by all rooms.
+struct FlexValue {
+    float value = 0;
+    int32_t unit = 0;  // 0 undefined, 1 pixels, 2 percent, 3 auto (Yoga's YGUnit)
+};
+struct UINode {
+    enum Type { UILayer = 0, FlexPanel = 1, Object = 3, Sequence = 4, Sprite = 5, Text = 6 };
+    int32_t type = FlexPanel;
+    std::string_view name;
+    std::vector<UINode> children;
+    // Layers and panels; enums are Yoga's.
+    int32_t drawSpace = 1;  // of a layer: 1 the GUI, 2 the view
+    bool visible = true;    // of a layer or item
+    FlexValue width, height, minWidth, minHeight, maxWidth, maxHeight;
+    FlexValue position[4], margin[4], padding[4];  // left, right, top, bottom
+    bool clips = false;
+    int32_t positionType = 1, alignSelf = 0, alignItems = 4, alignContent = 1, justifyContent = 0;
+    int32_t flexDirection = 0, flexWrap = 0, direction = 1;
+    float flexGrow = 0, flexShrink = 0, gapRow = 0, gapColumn = 0;
+    // Items
+    RoomInstance instance{};
+    RoomSpriteAsset asset{};  // of a sprite or a sequence
+    RoomText text{};
+    int32_t anchor = 0;  // row by row, from the top left
+    bool stretchWidth = false, stretchHeight = false, tileH = false, tileV = false, keepAspect = false;
+};
+
 struct TimelineMoment {
     uint32_t step;
     std::vector<int32_t> code;
@@ -513,6 +542,7 @@ public:
     std::vector<int32_t> globalInit;
     std::vector<GameObject> objects;
     std::vector<Room> rooms;
+    std::vector<UINode> uiLayers;  // top to bottom
     std::vector<Timeline> timelines;
     std::vector<Shader> shaders;
     std::vector<CodeEntry> code;
@@ -571,6 +601,11 @@ private:
     void parseTAGS(uint32_t o);
     void parseACRV(uint32_t o, uint32_t len);
     void parseSEQN(uint32_t o, uint32_t len);
+    void parseUILR(uint32_t o);
+    UINode readUINode(uint32_t p, int depth) const;
+    RoomInstance readRoomInstance(uint32_t q, bool imageFields, bool preCreate) const;
+    RoomSpriteAsset readRoomSprite(uint32_t t) const;
+    RoomText readRoomText(uint32_t t) const;
     void parsePSEM(uint32_t o, uint32_t len);
     bool parseSkeleton(uint32_t q, struct Sprite& s);
     void parseTGIN(uint32_t o);

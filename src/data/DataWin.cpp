@@ -155,6 +155,7 @@ void DataWin::parse() {
     if (hasChunk("TAGS")) withChunk("TAGS", [&] { parseTAGS(at("TAGS").offset); });
     if (hasChunk("ACRV")) withChunk("ACRV", [&] { parseACRV(at("ACRV").offset, at("ACRV").size); });
     if (hasChunk("SEQN")) withChunk("SEQN", [&] { parseSEQN(at("SEQN").offset, at("SEQN").size); });
+    if (hasChunk("UILR")) withChunk("UILR", [&] { parseUILR(at("UILR").offset); });
     if (hasChunk("EXTN")) withChunk("EXTN", [&] { parseEXTN(at("EXTN").offset); });
     if (hasChunk("FEDS")) withChunk("FEDS", [&] { parseFEDS(at("FEDS").offset); });
     resolveReferences();
@@ -1140,26 +1141,7 @@ void DataWin::parseROOM(uint32_t o) {
         uint32_t isz = entrySize(instList);
         bool imageFields = isz ? isz >= 48 : gameInstanceSize ? gameInstanceSize >= 48 : gen.gms2;
         pointerList(instList, [&](uint32_t, uint32_t q) {
-            RoomInstance ri{};
-            ri.x = r_.i32(q);
-            ri.y = r_.i32(q + 4);
-            ri.object = r_.i32(q + 8);
-            ri.id = r_.u32(q + 12);
-            ri.creationCode = r_.i32(q + 16);
-            ri.scaleX = r_.f32(q + 20);
-            ri.scaleY = r_.f32(q + 24);
-            uint32_t k = q + 28;
-            ri.imageSpeed = 1;
-            ri.imageIndex = 0;
-            if (imageFields) {
-                ri.imageSpeed = r_.f32(k);
-                ri.imageIndex = r_.i32(k + 4);
-                k += 8;
-            }
-            ri.color = r_.u32(k);
-            ri.rotation = r_.f32(k + 4);
-            ri.preCreateCode = preCreate ? r_.i32(k + 8) : -1;
-            rm.instances.push_back(ri);
+            rm.instances.push_back(readRoomInstance(q, imageFields, preCreate));
         });
         pointerList(r_.u32(p + 52), [&](uint32_t, uint32_t q) {
             rm.tiles.push_back({r_.i32(q), r_.i32(q + 4), r_.i32(q + 8), r_.u32(q + 12), r_.u32(q + 16),
@@ -1218,9 +1200,7 @@ void DataWin::parseROOM(uint32_t o) {
                         });
                         auto spriteAssets = [&](uint32_t list, std::vector<RoomSpriteAsset>& out) {
                             pointerList(list, [&](uint32_t, uint32_t t) {
-                                out.push_back({r_.str(r_.u32(t)), r_.i32(t + 4), r_.i32(t + 8), r_.i32(t + 12),
-                                               r_.f32(t + 16), r_.f32(t + 20), r_.u32(t + 24), r_.f32(t + 28),
-                                               r_.u32(t + 32), r_.f32(t + 36), r_.f32(t + 40)});
+                                out.push_back(readRoomSprite(t));
                             });
                         };
                         spriteAssets(r_.u32(d + 4), L.sprites);
@@ -1234,11 +1214,7 @@ void DataWin::parseROOM(uint32_t o) {
                             });
                         if (hasChunk("UILR"))
                             pointerList(r_.u32(d + 16), [&](uint32_t, uint32_t t) {
-                                L.texts.push_back({r_.str(r_.u32(t)), r_.i32(t + 4), r_.i32(t + 8), r_.i32(t + 12),
-                                                   r_.f32(t + 16), r_.f32(t + 20), r_.f32(t + 24), r_.u32(t + 28),
-                                                   r_.f32(t + 32), r_.f32(t + 36), r_.str(r_.u32(t + 40)), r_.i32(t + 44),
-                                                   r_.f32(t + 48), r_.f32(t + 52), r_.f32(t + 56), r_.f32(t + 60),
-                                                   r_.b32(t + 64)});
+                                L.texts.push_back(readRoomText(t));
                             });
                         break;
                     }
@@ -1250,6 +1226,105 @@ void DataWin::parseROOM(uint32_t o) {
         }
         rooms.push_back(std::move(rm));
     });
+}
+
+RoomInstance DataWin::readRoomInstance(uint32_t q, bool imageFields, bool preCreate) const {
+    RoomInstance ri{};
+    ri.x = r_.i32(q);
+    ri.y = r_.i32(q + 4);
+    ri.object = r_.i32(q + 8);
+    ri.id = r_.u32(q + 12);
+    ri.creationCode = r_.i32(q + 16);
+    ri.scaleX = r_.f32(q + 20);
+    ri.scaleY = r_.f32(q + 24);
+    uint32_t k = q + 28;
+    ri.imageSpeed = 1;
+    ri.imageIndex = 0;
+    if (imageFields) {
+        ri.imageSpeed = r_.f32(k);
+        ri.imageIndex = r_.i32(k + 4);
+        k += 8;
+    }
+    ri.color = r_.u32(k);
+    ri.rotation = r_.f32(k + 4);
+    ri.preCreateCode = preCreate ? r_.i32(k + 8) : -1;
+    return ri;
+}
+
+RoomSpriteAsset DataWin::readRoomSprite(uint32_t t) const {
+    return {r_.str(r_.u32(t)), r_.i32(t + 4), r_.i32(t + 8), r_.i32(t + 12), r_.f32(t + 16), r_.f32(t + 20),
+            r_.u32(t + 24), r_.f32(t + 28), r_.u32(t + 32), r_.f32(t + 36), r_.f32(t + 40)};
+}
+
+RoomText DataWin::readRoomText(uint32_t t) const {
+    return {r_.str(r_.u32(t)), r_.i32(t + 4), r_.i32(t + 8), r_.i32(t + 12), r_.f32(t + 16), r_.f32(t + 20),
+            r_.f32(t + 24), r_.u32(t + 28), r_.f32(t + 32), r_.f32(t + 36), r_.str(r_.u32(t + 40)), r_.i32(t + 44),
+            r_.f32(t + 48), r_.f32(t + 52), r_.f32(t + 56), r_.f32(t + 60), r_.b32(t + 64)};
+}
+
+// UI layers: a version, then the layers as a pointer list of nodes. A node: type, pointer to its
+// data, pointer list of the nodes in it, the data.
+void DataWin::parseUILR(uint32_t o) {
+    pointerList(o + (r_.u32(o) == 1 && r_.u32(o + 4) < 0x10000 ? 4 : 0),
+                [&](uint32_t, uint32_t p) { uiLayers.push_back(readUINode(p, 0)); });
+}
+
+UINode DataWin::readUINode(uint32_t p, int depth) const {
+    UINode n;
+    n.type = r_.i32(p);
+    uint32_t q = r_.u32(p + 4);
+    if (depth < 64 && (n.type == UINode::UILayer || n.type == UINode::FlexPanel))
+        pointerList(p + 8, [&](uint32_t, uint32_t c) { n.children.push_back(readUINode(c, depth + 1)); });
+    auto i32 = [&] { return r_.i32((q += 4) - 4); };
+    auto f32 = [&] { return r_.f32((q += 4) - 4); };
+    auto flag = [&] { return r_.b32((q += 4) - 4); };
+    auto value = [&] {
+        FlexValue v;
+        v.value = f32();
+        v.unit = i32();
+        return v;
+    };
+    if (n.type == UINode::UILayer || n.type == UINode::FlexPanel) {
+        if (uint32_t s = r_.u32(q)) n.name = r_.str(s);
+        q += 4;
+        if (n.type == UINode::UILayer) {
+            n.drawSpace = i32();
+            n.visible = flag();
+        } else {
+            for (FlexValue* v : {&n.width, &n.height, &n.minWidth, &n.minHeight, &n.maxWidth, &n.maxHeight}) *v = value();
+            for (FlexValue& v : n.position) v = value();
+            n.clips = flag();
+            n.positionType = i32();
+            n.alignSelf = i32();
+            for (FlexValue& v : n.margin) v = value();
+            n.flexGrow = f32();
+            n.flexShrink = f32();
+        }
+        n.alignItems = i32();
+        n.flexDirection = i32();
+        n.flexWrap = i32();
+        n.alignContent = i32();
+        n.gapRow = f32();
+        n.gapColumn = f32();
+        for (FlexValue& v : n.padding) v = value();
+        n.justifyContent = i32();
+        n.direction = i32();
+        return n;
+    }
+    switch (n.type) {
+        case UINode::Object: n.instance = readRoomInstance(q, true, true); q += 48; break;
+        case UINode::Sequence: case UINode::Sprite: n.asset = readRoomSprite(q); q += 44; break;
+        case UINode::Text: n.text = readRoomText(q); q += 68; break;
+        default: return n;  // an effect
+    }
+    n.visible = flag();
+    n.anchor = i32();
+    n.stretchWidth = flag();
+    n.stretchHeight = flag();
+    n.tileH = flag();
+    n.tileV = flag();
+    n.keepAspect = flag();
+    return n;
 }
 
 void DataWin::parseTileLayer(RoomLayer& L, uint32_t q) {

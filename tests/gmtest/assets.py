@@ -66,6 +66,11 @@ OBJECTS = {
     "obj_mover_child": dict(sprite="spr_mid", parent="obj_mover"),
     "obj_gmtest": dict(persistent=True),
     "obj_run_net": dict(),
+    "obj_run_save": dict(),
+    "obj_saved": dict(sprite="spr_box"),
+    "obj_run_ui": dict(),
+    "obj_ui_a": dict(sprite="spr_box"),
+    "obj_ui_b": dict(sprite="spr_mid"),
     "obj_phy_floor": dict(sprite="spr_box", physics=dict(CRATE, density=0.0)),
     "obj_phy_ball": dict(sprite="spr_disc", physics=BALL),
     "obj_phy_crate": dict(sprite="spr_box", physics=CRATE),
@@ -89,5 +94,41 @@ ROOMS = {
                                   ("obj_phy_crate", 300, 384), ("obj_phy_sensor", 400, 300, dict(scaleX=4.0)),
                                   ("obj_phy_slider", 500, 300)],
                        physics=(0.0, 10.0, 0.03125)),
+    "rm_ui": dict(instances=[("obj_run_ui", 0, 0)]),
+    "rm_ui_next": dict(instances=[("obj_run_ui", 0, 0)]),
     "rm_net": dict(instances=[("obj_run_net", 0, 0)]),
+    "rm_save": dict(instances=[("obj_run_save", 0, 0)]),  # last: loading can upset what runs after it
 }
+
+# The UI layers: (type, name, settings, what's in it), for items (type, asset, settings, flex properties).
+# They start hidden; rm_ui shows them.
+def panel(name, children, **settings): return ("GMRFlexPanel", name, settings, children)
+def ui_layer(name, children, **settings): return ("GMRUILayer", name, dict(settings, visible=False), children)
+def graphic(sprite, flex={}, **settings): return ("GMRSpriteGraphic", sprite, settings, flex)
+def thing(o, flex={}, **settings): return ("GMRInstance", o, settings, flex)
+UI = dict(
+    gui=[
+        ui_layer("ui_hud", [
+            panel("p_fixed", [
+                graphic("spr_mid", dict(anchor=4, stretchWidth=True, stretchHeight=True, keepAspect=True)),
+                thing("obj_ui_a", dict(anchor=0), x=5.0, y=7.0),
+                graphic("spr_white", dict(anchor=0, stretchWidth=True, stretchHeight=True), colour=0xFF804020),
+            ], width=100, height=60, clipContent=True),
+            panel("p_grow", [
+                panel("p_half", [graphic("spr_box", dict(tileH=True, tileV=True), x=3.0, y=2.0)], width="50%", height=20),
+                panel("p_auto", [thing("obj_ui_b", dict(anchor=4), scaleX=2.0, scaleY=3.0)], marginTop=6),
+            ], flexGrow=1.0, height="50%", minHeight=40, marginLeft=7, alignItems=2, justifyContent=1),
+            panel("p_corner", [graphic("spr_disc", dict(anchor=8))], positionType=2, width=32, height=32, positionRight=10, positionBottom=10),
+        ], flexDirection=2, alignItems=1, paddingLeft=10, paddingTop=20, gapColumn=5.0),
+        ui_layer("ui_empty", [], flexDirection=0),
+    ],
+    views=[
+        ui_layer("ui_view", [
+            panel("v_box", [
+                panel("v_a", [thing("obj_ui_a", dict(anchor=0, stretchWidth=True, stretchHeight=True))], width=40, height=30, marginLeft=4),
+                panel("v_clip", [graphic("spr_box", dict(anchor=0), x=-6.0, y=4.0, scaleX=2.0, scaleY=2.0)], width=20, height=16, clipContent=True),
+                panel("v_tile", [graphic("spr_letters", dict(tileH=True, tileV=False), y=2.0)], width=50, height=16),
+            ], width=200, height=120, flexDirection=0),
+        ], flexDirection=0, paddingLeft=16, paddingTop=8),
+    ],
+)

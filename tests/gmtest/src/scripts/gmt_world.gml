@@ -319,7 +319,7 @@ function gmt_rooms() {
     });
     gmt_check("room.get", function() {
         return [room_exists(rm_draw), room_exists(9999), room_get_name(room), room_get_name(9999), room_next(rm_world) == rm_step, room_previous(rm_world) == rm_gmtest, room_next(rm_net), room_previous(rm_gmtest),
-            room_first == rm_gmtest, room_last == rm_net, room_width, room_height, room_persistent, room_speed];
+            room_first == rm_gmtest, room_last == rm_save, room_width, room_height, room_persistent, room_speed];
     });
     gmt_check("room.add", function() {
         var _r = room_add(), _out = [room_exists(_r), room_get_name(_r) != ""];

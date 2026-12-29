@@ -48,7 +48,7 @@ chmod +x "$out/gmrunner/gmrunner.aarch64"
 # gmRunner's license and those of the third-party software in it (SDL2 itself comes from the device;
 # FFmpeg is linked in, LGPL).
 mkdir -p "$out/gmrunner/licenses"
-cp "$root/licenses/GPL-3.0.txt" "$root/licenses/stb.txt" "$root/licenses/liquidfun.txt" "$root/licenses/liberation-fonts.txt" "$root/licenses/SDL2.txt" \
+cp "$root/licenses/GPL-3.0.txt" "$root/licenses/stb.txt" "$root/licenses/liquidfun.txt" "$root/licenses/yoga.txt" "$root/licenses/liberation-fonts.txt" "$root/licenses/SDL2.txt" \
     "$root/licenses/bzip2.txt" "$root/licenses/ffmpeg.txt" "$root/licenses/LGPL-2.1.txt" \
     "$root/licenses/gamemaker-html5.txt" "$root/licenses/Apache-2.0.txt" "$out/gmrunner/licenses/"
 

@@ -1,4 +1,4 @@
-Yoga layout engine (part of Borealis), https://github.com/facebook/yoga
+Yoga layout engine (3.2.1, changed for gmRunner; on the Switch also the version that is part of Borealis), https://github.com/facebook/yoga
 
 MIT License
 

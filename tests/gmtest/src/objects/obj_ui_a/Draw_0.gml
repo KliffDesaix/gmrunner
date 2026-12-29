@@ -1,0 +1,1 @@
+draws++; draw_self();

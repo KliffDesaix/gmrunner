@@ -127,7 +127,7 @@ bool writeTyped(Buffer& b, size_t& pos, int type, const Value& v) {
     if (!n || !reserve(b, pos, n)) return false;
     uint8_t* p = b.data.data() + pos;
     double d = v.num();
-    int64_t i = v.isIntegral() ? v.toInt64() : static_cast<int64_t>(std::isfinite(d) ? d : 0);
+    int64_t i = v.isIntegral() ? v.toInt64() : std::isfinite(d) ? static_cast<int64_t>(std::clamp(d, -9223372036854775808.0, 9223372036854774784.0)) : 0;
     switch (type) {
         case T_U8: case T_S8: { uint8_t x = static_cast<uint8_t>(i); std::memcpy(p, &x, 1); break; }
         case T_BOOL: { uint8_t x = v.truthy() ? 1 : 0; std::memcpy(p, &x, 1); break; }
@@ -227,6 +227,9 @@ static Buffer* named(Runner& rt, const Value& id) {
 std::vector<uint8_t>* bufferBytes(int id) {
     Buffer* b = buf(id);
     return b ? &b->data : nullptr;
+}
+void bufferSeek(int id, size_t position) {
+    if (Buffer* b = buf(id)) b->pos = position;
 }
 int bufferCreateWith(std::vector<uint8_t> data, int type, int align) {
     auto b = std::make_unique<Buffer>();
