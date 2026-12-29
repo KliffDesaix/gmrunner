@@ -703,7 +703,9 @@ GMFN(asset_get_index) {
     };
     int i;
     if ((i = find(rt.dw.objects)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.sprites)) >= 0) return Value(static_cast<double>(i));
+    // The last sprite of that name: one from texturegroup_add goes before the game's own.
+    for (i = static_cast<int>(rt.dw.sprites.size()) - 1; i >= 0; i--)
+        if (rt.dw.sprites[i].name == n && !rt.dw.sprites[i].deleted) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.sounds)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.rooms)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.backgrounds)) >= 0) return Value(static_cast<double>(i));

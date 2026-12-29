@@ -94,6 +94,16 @@ fresh `--save-dir`) for VM errors on the normal game paths.
 - Async events (HTTP 62, dialogs 63, save/load 72) are queued with their `async_load` map and
   dispatched after Begin Step. Async buffer saves/loads complete at once; HTTP requests fail as
   if offline; dialogs return their default.
+- Flex panels (`flexpanel_*`, 2024+) are Yoga nodes, as in GameMaker, with the panel's name, data
+  and elements kept beside them (`src/runtime/UILayers.cpp`). Yoga is compiled into its own
+  namespace: the Switch launcher's Borealis brings another version of it.
+- UI layers (UILR) are made with the first room and go from room to room. They are laid out before
+  each drawing of their space: the view's (drawn with the camera at 0, 0) or the GUI's. Their
+  instances only meet instances of the same space.
+- `game_save` writes the room, instances, layers, panels, globals and statics in gmRunner's own
+  format; as in GameMaker, data structures, buffers and surfaces aren't part of it, nor are physics
+  joints, particles and fixtures bound at run time. Structs, methods and statics come back too,
+  which GameMaker 2026 loses.
 - Animation curves (ACRV) are GML structs evaluated like YoYo's runner (linear, centripetal
   Catmull-Rom or bezier samples); asset tags come from TAGS ((type << 24) | index keys).
 - Layer effects: the `fx_*` / `layer_*_fx` API keeps filter parameters (room layers' effects are
@@ -217,6 +227,8 @@ Loader:
   name, name, built-in parameter, traits, creation flag, tags, owned resources, subtracks,
   keyframes whose data depends on the model; real/colour keys may embed an animation curve),
   function ids and moment keyframes. Asset layers list room sequences after the sprites (2.3+).
+- UILR (2024+): one tree per UI layer; a node holds its flex settings and children, which are
+  panels or room instances, sprites, sequences and texts with their anchor and stretching.
 - Sprite headers: `-1, version, type, playback speed, speed type` for every GMS2 version,
   then a sequence offset (version 2+) and a nine-slice offset (version 3+).
 - Room layer effect fields (2022.1+) are detected from the data (an instance layer without

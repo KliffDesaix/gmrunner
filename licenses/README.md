@@ -12,6 +12,7 @@ PortMaster: `gmrunner/licenses/` in the port folder).
 | GameMaker HTML5 runner, whose behaviour parts of the runtime follow ([gamemaker-html5.txt](gamemaker-html5.txt)) | Apache 2.0 | yes | yes | yes | yes | yes |
 | stb_image, stb_truetype, stb_vorbis ([stb.txt](stb.txt)) | MIT or public domain | yes | yes | yes | yes | yes |
 | LiquidFun 1.1.0, a Box2D with particles ([liquidfun.txt](liquidfun.txt)); changed, see `third_party/liquidfun` | zlib | yes | yes | yes | yes | yes |
+| Yoga 3.2.1 ([yoga.txt](yoga.txt)); changed, see `third_party/yoga` | MIT | yes | yes | yes | yes | yes |
 | Liberation Fonts: Sans, Serif, Mono ([liberation-fonts.txt](liberation-fonts.txt)) | SIL Open Font License 1.1 | yes | yes | yes | yes | yes |
 | AndroidX, Jetpack Compose, Material 3, Material Icons ([androidx.txt](androidx.txt)) | Apache 2.0 | yes | | | | |
 | Kotlin standard library, kotlinx.coroutines ([kotlin.txt](kotlin.txt)) | Apache 2.0 | yes | | | | |

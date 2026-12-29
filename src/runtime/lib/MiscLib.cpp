@@ -606,11 +606,13 @@ GMFN(texturegroup_get_sprites) { GROUP_LIST(sprites, rt.dw.sprites.size()); }
 GMFN(texturegroup_get_fonts) { GROUP_LIST(fonts, rt.dw.fonts.size()); }
 GMFN(texturegroup_get_tilesets) { GROUP_LIST(tilesets, rt.dw.backgrounds.size()); }
 #undef GROUP_LIST
-GMFN(texturegroup_exists) { return boolV(textureGroup(rt, ARG(0)) || rt.dw.textureGroups.empty()); }
+GMFN(texturegroup_exists) { return Value::boolean(textureGroup(rt, ARG(0)) || rt.dw.textureGroups.empty()); }
 // texturegroup_status_unloaded (0) for unknown groups, else fetched (3) once all of its pages are
-// on the GPU and loaded (2) before that: the pages are in data.win or next to it.
+// on the GPU and loaded (2) before that: the pages are in data.win or next to it. GameMaker says 0 of
+// groups made at run time too.
 GMFN(texturegroup_get_status) {
-    if (!textureGroup(rt, ARG(0)) && !rt.dw.textureGroups.empty()) return Value(0.0);
+    const TextureGroup* group = textureGroup(rt, ARG(0));
+    if (group ? group->added : !rt.dw.textureGroups.empty()) return Value(0.0);
     for (int p : groupPages(rt, ARG(0)))
         if (!G.pageLoaded(p)) return Value(2.0);
     return Value(3.0);

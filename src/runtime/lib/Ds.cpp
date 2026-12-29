@@ -675,6 +675,9 @@ GMFN(load_csv) {
 
 void registerDsBuiltins(Runner& rt) {
     registerDsSaveBuiltins(rt);
+    registerSaveStateBuiltins(rt);
+    registerFlexBuiltins(rt);
+    registerPlatformBuiltins(rt);
     GMREG(load_csv);
     GMREG(ds_set_precision); GMREG(ds_map_find_last); GMREG(ds_map_find_previous);
     GMREG(ds_grid_get_sum); GMREG(ds_grid_get_max); GMREG(ds_grid_get_min); GMREG(ds_grid_get_mean);

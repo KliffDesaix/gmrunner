@@ -59,6 +59,9 @@ add_library(gmcore STATIC
   src/runtime/lib/PhysicsLib.cpp
   src/runtime/lib/ArrayLib.cpp
   src/runtime/lib/TimeLib.cpp
+  src/runtime/lib/SaveStateLib.cpp
+  src/runtime/lib/FlexLib.cpp
+  src/runtime/UILayers.cpp
   src/runtime/lib/VertexLib.cpp
   src/runtime/lib/SpriteLib.cpp
   src/runtime/lib/AnimCurveLib.cpp
@@ -67,6 +70,7 @@ add_library(gmcore STATIC
   src/runtime/lib/VideoLib.cpp
   src/runtime/lib/ExtEmuLib.cpp
   src/runtime/Video.cpp
+  src/runtime/lib/PlatformLib.cpp
   src/runtime/lib/SkeletonStub.cpp
   src/util/Bzip2.cpp
   src/util/BuiltinFonts.cpp
@@ -80,6 +84,12 @@ add_library(liquidfun STATIC ${LIQUIDFUN_SOURCES})
 target_include_directories(liquidfun SYSTEM PUBLIC third_party/liquidfun)
 target_compile_options(liquidfun PRIVATE -w)
 target_link_libraries(gmcore PRIVATE liquidfun)
+# Flex panels: Yoga, the layout engine GameMaker uses too.
+file(GLOB_RECURSE YOGA_SOURCES third_party/yoga/yoga/*.cpp)
+add_library(yoga STATIC ${YOGA_SOURCES})
+target_include_directories(yoga SYSTEM PUBLIC third_party/yoga)
+target_compile_options(yoga PRIVATE -w)
+target_link_libraries(gmcore PRIVATE yoga)
 target_compile_definitions(gmcore PUBLIC GMR_VERSION="${GMR_VERSION}")
 # Local modules kept outside the repository (private/<module>/*.cpp, e.g. skeleton sprites) are
 # built in when present, unless GMR_PRIVATE=0 is set (tools/release.sh does, by default): in the
@@ -176,7 +186,7 @@ if(ANDROID OR IOS)
     # The SwiftUI launcher (ios/Launcher.swift) and SDL's UIKit app around the runner.
     enable_language(Swift)
     # The licenses of the third-party software in the app (shown by the launcher).
-    set(IOS_LICENSES licenses/GPL-3.0.txt licenses/SDL2.txt licenses/stb.txt licenses/liquidfun.txt licenses/liberation-fonts.txt licenses/bzip2.txt
+    set(IOS_LICENSES licenses/GPL-3.0.txt licenses/SDL2.txt licenses/stb.txt licenses/liquidfun.txt licenses/yoga.txt licenses/liberation-fonts.txt licenses/bzip2.txt
         licenses/gamemaker-html5.txt licenses/Apache-2.0.txt)
     set_source_files_properties(${IOS_LICENSES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/licenses)
     add_executable(gmrunner MACOSX_BUNDLE ${HOST_SOURCES} src/platform/sdl/TargetMobile.cpp src/platform/video/VideoApple.cpp ios/Launcher.swift ios/GameMenu.swift ios/VideoReader.swift

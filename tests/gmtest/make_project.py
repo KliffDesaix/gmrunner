@@ -12,7 +12,7 @@ out = os.path.join(here, "gmtest")
 name = "gmtest"
 sys.dont_write_bytecode = True
 sys.path.insert(0, here)
-from assets import SPRITES, TILESETS, OBJECTS, ROOMS
+from assets import SPRITES, TILESETS, OBJECTS, ROOMS, UI
 
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
@@ -175,6 +175,37 @@ for r, d in ROOMS.items():
              roomSettings=dict(Height=540, inheritRoomSettings=False, persistent=False, Width=960), sequenceId=None,
              views=[view] * 8, viewSettings=dict(clearDisplayBuffer=True, clearViewBackground=False, enableViews=False, inheritViewSettings=False),
              volume=1.0))
+
+# The UI layers, which all rooms share: panels with their settings, and in them panels and items.
+def px(v): return {"unit": 1, "value": float(v)}
+def pct(v): return {"unit": 2, "value": float(v)}
+def lengths(d):  # 50 is pixels, "50%" percent, "auto"
+    return {k: v if not k.startswith(("width", "height", "min", "max", "margin", "padding", "position")) or k == "positionType"
+            else {"unit": 3, "value": 0.0} if v == "auto" else pct(v[:-1]) if isinstance(v, str) else px(v) for k, v in d.items()}
+count = [0]
+def ui_node(node):
+    kind, n, settings, children = node
+    if kind in ("GMRUILayer", "GMRFlexPanel"):
+        d = dict(alignItems=4, flexDirection=0, justifyContent=0, nodeColour=4287711474)
+        d.update(dict(gridX=32, gridY=32) if kind == "GMRUILayer" else dict(width={"unit": 3, "value": 0.0}, height={"unit": 3, "value": 0.0}))
+        d.update(lengths(settings), children=[ui_node(c) for c in children])
+        return obj(kind, n, "v1" if kind == "GMRUILayer" else "", **d)
+    count[0] += 1
+    flex = {"$InstanceFlexProps": "v1", "anchor": 0, "resourceType": "InstanceFlexProps", **children}
+    item = dict(colour=4294967295, frozen=False, ignore=False, inheritedItemId=None, inheritItemSettings=False,
+                rotation=0.0, scaleX=1.0, scaleY=1.0, x=0.0, y=0.0, flexProperties=flex)
+    item.update(settings)
+    if kind == "GMRSpriteGraphic":
+        return obj(kind, "ui_graphic_%d" % count[0], "v1", animationSpeed=1.0, headPosition=0.0, spriteId=ref("sprites", n), **item)
+    return obj("GMRInstance", "ui_inst_%d" % count[0], "v4", hasCreationCode=False, imageIndex=0, imageSpeed=1.0, inheritCode=False,
+               isDnd=False, objectId=ref("objects", n), properties=[], **item)
+def in_order(v):  # these files have to be in alphabetical order
+    if isinstance(v, list): return [in_order(x) for x in v]
+    if not isinstance(v, dict): return v
+    return {k: in_order(x) for k, x in sorted(v.items(), key=lambda i: (i[0][0] not in "$%", i[0].lower()))}
+if UI:
+    resource("roomui", in_order(obj("GMRoomUI", "RoomUI", locked=False, parent=parent, visible=True,
+                                children=[ui_node(n) for n in UI["gui"]], viewspaceChildren=[ui_node(n) for n in UI["views"]])))
 
 # Included files: src/datafiles/* go to the game's working directory.
 included = []

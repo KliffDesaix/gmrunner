@@ -153,6 +153,7 @@ public:
     void finishFinally();  // an exception that went to the finally block (no catch) goes on from here
 
 private:
+    friend class SaveState;
     bool structToString(GMObject* o, std::string& out);
     std::string_view refName(RefKind kind, int32_t id) const;
     int32_t toStringId_ = -1;

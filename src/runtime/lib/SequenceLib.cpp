@@ -1229,6 +1229,26 @@ void SequenceStore::roomEnd(bool persistent) {
     }
 }
 
+SequenceStore::Playback SequenceStore::playback(int32_t element) const {
+    Playback p;
+    const SeqInstance* si = impl->inst(element);
+    if (!si) return p;
+    p.head = si->head, p.lastHead = si->lastHead, p.dir = si->dir, p.speedScale = si->speedScale, p.volume = si->volume;
+    p.paused = si->paused, p.finished = si->finished, p.hasPlayed = si->hasPlayed;
+    for (auto& [track, i] : si->instances) p.instances.push_back({track, i.instance, i.owned});
+    return p;
+}
+
+void SequenceStore::restore(int32_t element, int32_t sequence, const Playback& p) {
+    if (!impl->exists(sequence)) return;
+    SeqInstance& si = impl->instances[element] = SeqInstance();
+    si.element = element;
+    si.sequence = sequence;
+    si.head = p.head, si.lastHead = p.lastHead, si.dir = p.dir, si.speedScale = p.speedScale, si.volume = p.volume;
+    si.paused = p.paused, si.finished = p.finished, si.hasPlayed = p.hasPlayed;
+    for (auto& i : p.instances) si.instances[i.track] = {i.instance, i.owned};
+}
+
 Value sequenceInstanceStruct(Runner& rt, int32_t element) {
     if (element < 0 || !rt.sequences) return Value();
     SeqInstance* si = rt.sequences->impl->inst(element);

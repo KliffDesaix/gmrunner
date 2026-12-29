@@ -16,6 +16,7 @@
 #include "Physics.h"
 #include "Sequences.h"
 #include "Stores.h"
+#include "UILayers.h"
 
 namespace gm {
 
@@ -373,6 +374,9 @@ void Runner::setActive(Instance* inst, bool active) {
     if (inst->id == traceId() && inst->active != active)
         log("[trace] %s %d step %llu in %s", active ? "activate" : "deactivate", inst->id,
             (unsigned long long)stepCount, vm.currentCodeName().c_str());
+    // Those of a hidden UI layer stay away until it is shown.
+    if (active && inst->uiSpace)
+        if (const Layer* L = layerById(inst->layer); L && !L->visible) return;
     inst->active = active;
 }
 
@@ -519,13 +523,26 @@ void Runner::runInstanceCreate(Instance* inst, int32_t creationCode, int32_t pre
     }
 }
 
+// Room Start and Room End: those on UI layers in the order they were made.
+std::vector<Instance*> Runner::roomEventOrder() {
+    std::vector<Instance*> all = snapshot();
+    auto ui = std::stable_partition(all.begin(), all.end(), [](Instance* i) { return !i->uiSpace; });
+    std::stable_sort(ui, all.end(), [](Instance* a, Instance* b) { return a->createOrder < b->createOrder; });
+    return all;
+}
+
 void Runner::leaveRoom() {
-    for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_ROOM_END);
+    for (Instance* i : roomEventOrder()) performEvent(i, EV_OTHER, OTHER_ROOM_END);
     if (dw.gen.gms2 && !roomPersistent)
         for (Instance* i : snapshot())
-            if (!i->persistent) performEvent(i, EV_CLEANUP, 0);
+            if (!i->persistent && !i->uiSpace) performEvent(i, EV_CLEANUP, 0);
+    if (ui) ui->leaveRoom();
     std::vector<Instance*> keep, saved;
     for (Instance* i : instances) {
+        if (i->uiSpace && !i->destroyed) {  // UI layers go from room to room as they are
+            keep.push_back(i);
+            continue;
+        }
         if (i->persistent && !i->destroyed) {
             // Carried to the next room: remember the layer by name (GameMaker rejoins it there).
             Layer* L = layerById(i->layer);
@@ -604,10 +621,11 @@ void Runner::loadRoom(int32_t r, bool first) {
         backgrounds = saved->second.backgrounds;
         physics = saved->second.physics;
         savedRooms.erase(saved);
+        if (ui) ui->enterRoom();
         if (gfx) gfx->onRoomStart();
         if (physics)
             for (Instance* i : instances) physics->buildBody(i);  // the ones carried here
-        for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_ROOM_START);
+        for (Instance* i : roomEventOrder()) performEvent(i, EV_OTHER, OTHER_ROOM_START);
         prefetchRoomTextures();
         return;
     }
@@ -842,6 +860,7 @@ void Runner::loadRoom(int32_t r, bool first) {
         for (uint32_t id : L.instanceIds) layerOfInstance[id] = &L;
         if (lay.id >= nextLayerId) nextLayerId = lay.id + 1;
     }
+    if (ui) ui->enterRoom();
     if (gfx) gfx->onRoomStart();
 
     if (rm.physicsWorld) {
@@ -850,11 +869,7 @@ void Runner::loadRoom(int32_t r, bool first) {
         for (Instance* i : instances) physics->buildBody(i);  // carried here from the room before
     }
 
-    struct Created {
-        Instance* inst;
-        int32_t code, preCreate;
-    };
-    std::vector<Created> created;
+    std::vector<UILayers::NewInstance> created;
     for (auto& ri : rm.instances) {
         if (ri.object < 0) continue;
         auto existing = byId.find(static_cast<int32_t>(ri.id));
@@ -890,19 +905,20 @@ void Runner::loadRoom(int32_t r, bool first) {
     for (Instance* i : instances)
         if (i->persistent && i->layerElement < 0 && !i->persistLayer.empty())
             if (Layer* lay = layerByName(i->persistLayer)) addInstanceToLayer(i, *lay);
+    if (ui && !dw.uiLayers.empty()) ui->start(created);
     for (auto& [inst, cc, pc] : created) {
         if (inst->destroyed) continue;
         // GMS2: once a Create event asks for another room, the remaining instances are still
         // created but skip Create and creation code (unless persistent). A title
         // room relies on this to stop reloading itself.
         bool roomChangeRequested = pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded;
-        if (dw.gen.gms2 && roomChangeRequested && !inst->persistent && !rm.persistent) continue;
+        if (dw.gen.gms2 && roomChangeRequested && !inst->uiSpace && !inst->persistent && !rm.persistent) continue;
         runInstanceCreate(inst, cc, pc);
     }
     if (first)
         for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_GAME_START);
     if (rm.creationCode >= 0) vm.run(rm.creationCode, &globalSelf, &globalSelf);
-    for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_ROOM_START);
+    for (Instance* i : roomEventOrder()) performEvent(i, EV_OTHER, OTHER_ROOM_START);
     prefetchRoomTextures();
     if (const char* g = getenv("GMR_TRACE_GLOBAL")) {
         Value* v = vm.findGlobal(vm.varIdForName(g));
@@ -1020,6 +1036,7 @@ void Runner::start(bool graphics) {
     files = std::make_unique<FileStore>(*this);
     particles = std::make_unique<ParticleStore>(*this);
     sequences = std::make_unique<SequenceStore>(*this);
+    ui = std::make_unique<UILayers>(*this);
     timeSources = std::make_unique<TimeSourceStore>(*this);
     nextInstanceId = static_cast<int32_t>(dw.gen.lastObj) + 1;
     if (nextInstanceId < 100000) nextInstanceId = 100000;
@@ -1159,6 +1176,19 @@ void Runner::doKeyboard() {
 // mouse's room position): buttons held (0-2) or none (3), pressed (4-6), released (7-9), and Mouse
 // Enter / Leave (10, 11) as the mouse moves onto or off it. Then the global ones, wherever the
 // mouse is: held (50-52), pressed (53-55), released (56-58), and the wheel (60 up, 61 down).
+void Runner::mouseFor(const Instance* inst, double& x, double& y) {
+    if (inst && inst->uiSpace == Layer::Gui) return gfx->windowToGui(input.mouseX, input.mouseY, x, y);
+    gfx->windowToRoom(input.mouseX, input.mouseY, x, y);
+    if (!inst || inst->uiSpace != Layer::View || !viewsEnabled) return;
+    for (size_t i = 0; i < views.size(); i++) {  // the same point with the camera at 0, 0
+        if (!views[i].visible || views[i].wport <= 0 || views[i].hport <= 0) continue;
+        const Camera* c = cameraForView(static_cast<int>(i));
+        x -= c ? c->x : views[i].xview;
+        y -= c ? c->y : views[i].yview;
+        return;
+    }
+}
+
 void Runner::doMouse() {
     enum : uint32_t { HELD = 0, NONE = 3, PRESSED = 4, RELEASED = 7, ENTER = 10, LEAVE = 11, GLOBAL = 50,
                       WHEEL_UP = 60, WHEEL_DOWN = 61 };
@@ -1172,11 +1202,11 @@ void Runner::doMouse() {
             runHandler(inst, copy, EV_MOUSE, sub, inst);
         }
     };
-    double mx, my;
-    gfx->windowToRoom(input.mouseX, input.mouseY, mx, my);
     bool anyDown = input.mouseDown[0] || input.mouseDown[1] || input.mouseDown[2];
     for (Instance* inst : list) {
-        if (!live(inst)) continue;
+        if (!live(inst) || (inst->uiSpace && !ui->laidOut)) continue;
+        double mx, my;
+        mouseFor(inst, mx, my);
         bool over = pointInInstance(inst, mx, my, true);
         if (over) {
             for (uint32_t b = 0; b < 3; b++)
@@ -1330,7 +1360,7 @@ void Runner::doCollisions() {
                 for (size_t b = 0; b < pool2.size(); b++) {
                     Instance* inst2 = pool2[b];
                     if (!live(inst1)) break;
-                    if (inst2 == inst1 || !live(inst2) || newThisStep(inst2)) continue;
+                    if (inst2 == inst1 || !live(inst2) || newThisStep(inst2) || !sameSpace(inst1, inst2)) continue;
                     if (inst1->object == inst2->object && b < a) continue;  // same pair, other way round
                     if (!instancesCollide(inst1, inst1->x, inst1->y, inst2)) continue;
                     auto putBack = [&] {
@@ -1473,7 +1503,7 @@ bool Runner::step() {
     }
     // Once a room change (or restart / game end) is requested, the rest of the step is
     // skipped, drawing included, as in YoYo's runner (GameMaker_DoAStep).
-    auto changing = [&] { return pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded; };
+    auto changing = [&] { return pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded || !pendingState.empty(); };
     [&] {
         if (dw.gen.gms2)
             for (Instance* i : snapshot()) wrapImage(i);
@@ -1518,6 +1548,7 @@ bool Runner::step() {
 
     if (gameRestartPending) {
         gameRestartPending = false;
+        if (ui) ui->reset();
         leaveRoom();
         for (Instance* i : instances) freeInstance(i);
         instances.clear();
@@ -1527,6 +1558,8 @@ bool Runner::step() {
         savedRooms.clear();
         pendingRoom = -1;
         loadRoom(dw.gen.roomOrder[0], true);
+    } else if (!pendingState.empty()) {
+        loadSavedState();
     } else if (pendingRoom >= 0 || restartPending) {
         int32_t target = pendingRoom >= 0 ? pendingRoom : room;
         if (debugTrace && pendingRoom < 0) log("[room] restart (step %llu)", static_cast<unsigned long long>(stepCount));
@@ -1707,6 +1740,10 @@ LayerElement* Runner::elementById(int32_t id) {
 int32_t Runner::addLayerElement(Layer& L, LayerElement e) {
     e.id = nextElementId++;
     e.layer = L.id;
+    if (L.space != Layer::Room) {  // UILayers puts it where it belongs
+        L.elements.push_back(e.id);
+        return layerElements.emplace(e.id, std::move(e)).first->first;
+    }
     // Instances stay at the front in the order they were added; anything else goes right after
     // them (the intent of YoYo's AddNewElement; the C++ runner keeps instances first too).
     size_t at = 0;
@@ -1768,6 +1805,7 @@ void Runner::addInstanceToLayer(Instance* inst, Layer& L) {
     e.instance = inst->id;
     inst->layer = L.id;
     inst->depth = L.depth;
+    inst->uiSpace = L.space;
     inst->layerElement = addLayerElement(L, std::move(e));
 }
 

@@ -17,3 +17,11 @@ gmt_check("net.setup", function() {
     return [sock.server >= 0, sock.raw_server >= 0, sock.udp >= 0, sock.client >= 0, network_create_server(network_socket_tcp, 26510, 2)];
 });
 gmt_check("net.connect", function() { return [network_connect(sock.client, "127.0.0.1", 26510) >= 0, network_connect_raw(sock.raw_client, "127.0.0.1", 26511) >= 0, network_connect(sock.refused, "127.0.0.1", 26519)]; });
+// Web sockets: GameMaker's own protocol inside them, and raw ones.
+gmt_check("net.web_constants", function() { return [network_socket_ws, network_socket_wss, network_send_binary, network_send_text, network_config_enable_reliable_udp, network_config_disable_reliable_udp, network_config_avoid_time_wait]; });
+gmt_check("net.web_setup", function() {
+    sock.web_server = network_create_server(network_socket_ws, 26513, 2); sock.web_raw_server = network_create_server_raw(network_socket_ws, 26514, 2);
+    sock.web = network_create_socket(network_socket_ws); sock.web_raw = network_create_socket(network_socket_ws);
+    return [sock.web_server >= 0, sock.web_raw_server >= 0, sock.web >= 0, sock.web_raw >= 0];
+});
+gmt_check("net.web_connect", function() { return [network_connect_async(sock.web, "127.0.0.1", 26513) >= 0, network_connect_raw_async(sock.web_raw, "ws://127.0.0.1/path", 26514) >= 0]; });

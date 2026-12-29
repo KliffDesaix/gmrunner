@@ -26,7 +26,8 @@ switch/           Switch build (Makefile), icon, and the game list (launcher/, B
 tools/            gmdump, gmtest.sh (feature tests), fetch-deps.sh (libraries built from source),
                   release.sh, and a folder per platform with its build and packaging scripts
 tests/gmtest      the feature tests: a GameMaker project and GameMaker's own results
-third_party/      stb (public domain), LiquidFun (physics, zlib) and the Liberation fonts (OFL)
+third_party/      stb (public domain), LiquidFun (physics, zlib), Yoga (flex panels, MIT)
+                  and the Liberation fonts (OFL)
 licenses/         license texts of everything the builds include
 ```
 

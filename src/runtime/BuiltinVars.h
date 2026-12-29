@@ -45,7 +45,7 @@ struct Instance;
     X(undefined) X(pointer_null) X(pointer_invalid) X(infinity) X(NaN) X(view_camera) X(view_surface_id) X(layer) X(game_save_id)          \
     X(current_year) X(current_month) X(current_day) X(current_weekday) X(current_hour)                  \
     X(current_minute) X(current_second) X(image_speed_fps) X(audio_bus_main) X(event_type) X(event_number) X(event_object) \
-    X(in_sequence) X(sequence_instance) X(drawn_by_sequence) X(event_data)                            \
+    X(in_sequence) X(sequence_instance) X(drawn_by_sequence) X(event_data) X(on_ui_layer)             \
     /* physics: phy_active to phy_speed_y (getPhysicsVar) */                                          \
     X(phy_active) X(phy_angular_damping) X(phy_angular_velocity) X(phy_bullet) X(phy_col_normal_x)    \
     X(phy_col_normal_y) X(phy_collision_points) X(phy_collision_x) X(phy_collision_y) X(phy_com_x)    \

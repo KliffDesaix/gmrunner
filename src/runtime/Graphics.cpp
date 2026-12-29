@@ -15,6 +15,7 @@
 #include "Runner.h"
 #include "Sequences.h"
 #include "Stores.h"
+#include "UILayers.h"
 #include "render/GL.h"
 #include "util/BuiltinFonts.h"
 #include "runtime/SkeletonSprites.h"
@@ -1778,7 +1779,7 @@ void Graphics::runDrawEvent(uint32_t subtype, bool sortedByDepth) {
             if (Runner::live(i) && i->visible && i->layerElement < 0 && rt_.findHandler(i->object, EV_DRAW, subtype))
                 items.push_back({i->depth, 0, i->createOrder, i, -1});
         for (const Layer& L : rt_.layers)
-            if (L.visible) items.push_back({L.depth, 3, ~L.order, nullptr, L.id});
+            if (L.visible && L.space != Layer::Gui) items.push_back({L.depth, 3, ~L.order, nullptr, L.id});
         std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
             if (a.depth != b.depth) return a.depth > b.depth;
             if (a.kind != b.kind) return a.kind > b.kind;
@@ -1840,6 +1841,17 @@ void Graphics::drawLayer(int32_t layerId, uint32_t subtype) {
     Value scriptBegin = L->scriptBegin, scriptEnd = L->scriptEnd;
     int32_t shader = L->shader;
     std::vector<int32_t> elements = L->elements;
+    // A UI layer in a view stays where it is when the camera moves.
+    const bool still = L->space == Layer::View && rt_.viewsEnabled;
+    const bool onUI = L->space != Layer::Room;
+    TargetState before;
+    if (still) {
+        before = currentState();
+        TargetState st = before;
+        st.px = st.py = st.pa = 0;
+        st.custom = false;
+        restoreState(st);
+    }
     FilterPass filter;
     if (subtype == DRAW_NORMAL) filter = beginLayerFilter(*L);  // layer filters run in the Draw event
     if (shader >= 0) shaderSet(shader);
@@ -1849,7 +1861,8 @@ void Graphics::drawLayer(int32_t layerId, uint32_t subtype) {
     for (int32_t id : elements) {
         if (!(L = rt_.layerById(layerId))) break;
         const LayerElement* e = rt_.elementById(id);
-        if (!e || e->layer != layerId) continue;
+        if (!e || e->layer != layerId || e->hidden) continue;
+        if (onUI) clipElement(*e);
         if (e->type == ElementType::Instance) {
             Instance* inst = rt_.findById(e->instance);
             // Only while it is still on this layer (destroyed / moved instances are skipped).
@@ -1868,7 +1881,8 @@ void Graphics::drawLayer(int32_t layerId, uint32_t subtype) {
         switch (e->type) {
             case ElementType::Background: drawBackgroundElement(*L, *e); break;
             case ElementType::Sprite:
-                if (e->sprite >= 0)
+                if (onUI && (e->htiled || e->vtiled)) drawTiledElement(*e);
+                else if (e->sprite >= 0)
                     drawSprite(e->sprite, e->index, e->x + L->x, e->y + L->y, e->xscale, e->yscale, e->angle, e->blend & 0xFFFFFF,
                                e->alpha);
                 break;
@@ -1881,9 +1895,53 @@ void Graphics::drawLayer(int32_t layerId, uint32_t subtype) {
             default: break;
         }
     }
+    if (onUI) r_.setScissor(vpX_, vpY_, vpW_, vpH_);
     rt_.runLayerScript(layerId, scriptEnd, subtype);
     if (shader >= 0) shaderReset();
     endLayerFilter(filter);
+    if (still) restoreState(before);
+}
+
+// What's on a UI layer is cut off at the edges of the panels that clip.
+void Graphics::clipElement(const LayerElement& e) {
+    if (!e.clipped) return r_.setScissor(vpX_, vpY_, vpW_, vpH_);
+    double sx = projW_ ? vpW_ / projW_ : 1, sy = projH_ ? vpH_ / projH_ : 1;
+    // The area's last column and row still belong to it.
+    double w = std::max(0.0, e.clip[2] - e.clip[0] + 1), h = std::max(0.0, e.clip[3] - e.clip[1] + 1);
+    r_.setScissor(vpX_ + static_cast<int>((e.clip[0] - projX_) * sx), vpY_ + static_cast<int>((e.clip[1] - projY_) * sy),
+                  static_cast<int>(w * sx), static_cast<int>(h * sy));
+}
+
+// Copies of a sprite, from its own position on, over the area of its panel.
+void Graphics::drawTiledElement(const LayerElement& e) {
+    if (e.sprite < 0 || static_cast<size_t>(e.sprite) >= rt_.dw.sprites.size()) return;
+    const Sprite& s = rt_.dw.sprites[e.sprite];
+    double w = s.width * std::fabs(e.xscale), h = s.height * std::fabs(e.yscale);
+    if (w < 1 || h < 1) return;
+    double x0 = e.x, x1 = e.x, y0 = e.y, y1 = e.y;
+    if (e.htiled) {
+        double left = e.x - s.originX * e.xscale;
+        x0 = e.x - std::ceil((left - e.tileArea[0]) / w) * w;
+        x1 = e.tileArea[2] + s.originX * e.xscale;
+    }
+    if (e.vtiled) {
+        double top = e.y - s.originY * e.yscale;
+        y0 = e.y - std::ceil((top - e.tileArea[1]) / h) * h;
+        y1 = e.tileArea[3] + s.originY * e.yscale;
+    }
+    for (double y = y0; y <= y1; y += h)
+        for (double x = x0; x <= x1; x += w)
+            drawSprite(e.sprite, e.index, x, y, e.xscale, e.yscale, 0, e.blend & 0xFFFFFF, e.alpha);
+}
+
+// The UI layers on the GUI; the ones in views are drawn with the room's layers.
+void Graphics::drawUILayers(uint32_t subtype) {
+    if (!drawEventsEnabled) return;
+    std::vector<std::pair<double, int32_t>> order;
+    for (const Layer& L : rt_.layers)
+        if (L.visible && L.space == Layer::Gui) order.push_back({L.depth, L.id});
+    std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    for (auto& [depth, id] : order) drawLayer(id, subtype);
 }
 
 // Puts an element's own space in front of the world matrix: its origin, scale, rotation and position.
@@ -1910,28 +1968,21 @@ void Graphics::drawParticleElement(const LayerElement& e) {
     rt_.particles->draw(e.instance, world, e.blend & 0xFFFFFF, e.alpha);
 }
 
-// A text element, laid out as YoYo's Split_TextBlock_IDEstyle: with wrap, words fill the frame and are
-// aligned in it; otherwise lines are aligned to the longest one.
-void Graphics::drawTextElement(const LayerElement& e) {
-    if (!e.text || e.text->text.empty()) return;
-    const TextElement& t = *e.text;
-    int oldFont = font, oldH = halign, oldV = valign;
-    font = t.font;
-    halign = valign = 0;
-    struct Line {
-        std::string text;
-        double width, y;
-        int words;
-        bool paragraphEnd;
-    };
-    std::vector<Line> lines;
-    auto width = [&](const std::string& s) {
-        double n = 0;
-        for (unsigned char c : s) n += (c & 0xC0) != 0x80;
-        return stringWidth(s) + n * t.charSpacing;
-    };
+double Graphics::textElementWidth(const std::string& s, double charSpacing) {
+    double n = 0;
+    for (unsigned char c : s) n += (c & 0xC0) != 0x80;
+    return stringWidth(s) + n * charSpacing;
+}
+
+// A text element's lines, in the current font, as YoYo's Split_TextBlock_IDEstyle: with wrap, words
+// fill the frame.
+Graphics::TextBlock Graphics::layOutText(const TextElement& t) {
+    TextBlock block;
+    auto& lines = block.lines;
+    double& longest = block.longest;
+    auto width = [&](const std::string& s) { return textElementWidth(s, t.charSpacing); };
     const double lineHeight = stringHeight("M") + t.lineSpacing;
-    double y = 0, longest = 0;
+    double y = 0;
     auto add = [&](const std::string& s, int words, bool end) {
         lines.push_back({s, width(s), y, words, end});
         longest = std::max(longest, lines.back().width);
@@ -1983,7 +2034,28 @@ void Graphics::drawTextElement(const LayerElement& e) {
         }
         if (lines.back().paragraphEnd) y += t.paragraphSpacing;
     }
-    const double height = y - t.lineSpacing - t.paragraphSpacing;
+    block.height = y - t.lineSpacing - t.paragraphSpacing;
+    return block;
+}
+
+void Graphics::textElementSize(const TextElement& t, double& w, double& h) {
+    int old = font;
+    font = t.font;
+    TextBlock block = layOutText(t);
+    font = old;
+    w = block.longest;
+    h = block.lines.empty() ? 0 : block.height;
+}
+
+// Wrapped text is aligned in its frame, other lines to the longest one.
+void Graphics::drawTextElement(const LayerElement& e) {
+    if (!e.text || e.text->text.empty()) return;
+    const TextElement& t = *e.text;
+    int oldFont = font, oldH = halign, oldV = valign;
+    font = t.font;
+    halign = valign = 0;
+    const TextBlock block = layOutText(t);
+    const double longest = block.longest, height = block.height;
     const double areaW = t.wrap ? t.frameW : longest, areaH = t.wrap ? t.frameH : height;
     const double originX = t.originX + (t.origin % 3) * areaW * 0.5, originY = t.originY + (t.origin / 3) * areaH * 0.5;
     float saved[16], world[16];
@@ -1991,7 +2063,7 @@ void Graphics::drawTextElement(const LayerElement& e) {
     elementWorld(e, originX, originY, saved, world);
     r_.setWorld(world);
     const double top = t.valign == 1 ? (areaH - height) / 2 : t.valign == 2 ? areaH - height : 0;
-    for (const Line& l : lines) {
+    for (const TextBlock::Line& l : block.lines) {
         double x = t.halign == 1 ? (areaW - l.width) / 2 : t.halign == 2 ? areaW - l.width : 0, wordGap = 0;
         if (t.halign == 3 && !l.paragraphEnd && l.words > 1) wordGap = (areaW - l.width) / (l.words - 1);  // justified
         if (t.charSpacing == 0 && wordGap == 0) {
@@ -2003,7 +2075,7 @@ void Graphics::drawTextElement(const LayerElement& e) {
             while (i + n < l.text.size() && (l.text[i + n] & 0xC0) == 0x80) n++;
             std::string c = l.text.substr(i, n);
             drawText(x, l.y + top, c, -1, -1, 1, 1, 0, e.blend, e.blend, e.blend, e.blend, e.alpha);
-            x += width(c) + (c == " " ? wordGap : 0);
+            x += textElementWidth(c, t.charSpacing) + (c == " " ? wordGap : 0);
             i += n;
         }
     }
@@ -2105,6 +2177,7 @@ void Graphics::drawRoomPass() {
         setAlphaBlend(ab);
     }
     drawRoomBackgrounds(false);
+    if (rt_.ui && !rt_.ui->layers.empty()) rt_.ui->layOut(Layer::View, projW_, projH_);
     runDrawEvent(DRAW_BEGIN, true);
 
     struct Item {
@@ -2125,7 +2198,7 @@ void Graphics::drawRoomPass() {
     // Layers of equal depth: the later one is drawn first (GameMaker's sorted layer list).
     for (size_t l = 0; l < rt_.layers.size(); l++) {
         const Layer& L = rt_.layers[l];
-        if (L.visible) items.push_back({L.depth, 3, ~L.order, nullptr, static_cast<int>(l), L.id});
+        if (L.visible && L.space != Layer::Gui) items.push_back({L.depth, 3, ~L.order, nullptr, static_cast<int>(l), L.id});
     }
     if (rt_.particles)
         for (size_t s = 0; s < rt_.particles->systems.size(); s++) {
@@ -2232,11 +2305,20 @@ void Graphics::drawFrame() {
     } else if (guiW_ > 0 && guiH_ > 0) {
         restoreState({backbuffer_, 0, 0, winW_, winH_, 0, 0, guiW_, guiH_, 0});
     }
+    drawingGui_ = true;
+    const bool uiLayers = rt_.ui && !rt_.ui->layers.empty();
+    if (uiLayers) {
+        rt_.ui->layOut(Layer::Gui, guiWidth(), guiHeight());
+        drawUILayers(DRAW_BEGIN);
+    }
     runDrawEvent(DRAW_GUI_BEGIN, true);
+    if (uiLayers) drawUILayers(DRAW_NORMAL);
     runDrawEvent(DRAW_GUI, true);
+    if (uiLayers) drawUILayers(DRAW_END);
     runDrawEvent(DRAW_GUI_END, true);
     while (!targetStack_.empty()) surfaceResetTarget();
     r_.flush();
+    drawingGui_ = false;
 }
 
 void Graphics::present(int screenW, int screenH) {
@@ -2446,6 +2528,15 @@ int Graphics::addPage(int w, int h, std::vector<uint8_t> rgba) {
     p.pixels = std::move(rgba);
     pages_.push_back(std::move(p));
     return static_cast<int>(pages_.size() - 1);
+}
+
+void Graphics::removePage(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= pages_.size() || static_cast<size_t>(index) < rt_.dw.textures.size()) return;
+    r_.flush();
+    Page& p = pages_[index];
+    if (p.tex) r_.deleteTexture(p.tex);
+    p = Page();
+    p.failed = true;
 }
 
 bool Graphics::readBackbuffer(std::vector<uint8_t>& rgba, int& w, int& h) {

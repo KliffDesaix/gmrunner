@@ -9,6 +9,8 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- For games that are played over the network (network_*). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Games live in the gmrunner folder on internal storage, copied there by the player. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />

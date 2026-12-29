@@ -157,7 +157,7 @@ static bool eachHit(Runner& rt, Instance* self, Instance* other, const Value& ta
     }
     bool more = true;
     eachTarget(rt, self, other, static_cast<int>(t), [&](Instance* i) {
-        if (hitInstance(i)) more = hit(idOf(i), i->x, i->y);
+        if (Runner::inReach(self, i) && hitInstance(i)) more = hit(idOf(i), i->x, i->y);
         return more;
     });
     return more;
@@ -197,7 +197,7 @@ static Value listHits(Runner& rt, Instance* self, Instance* other, const Value& 
 static Value placeTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
     if (!self) return Value(kNoone);
     return firstHit(rt, self, other, target,
-                    [&](Instance* i) { return i != self && rt.instancesCollide(self, x, y, i); },
+                    [&](Instance* i) { return i != self && Runner::sameSpace(self, i) && rt.instancesCollide(self, x, y, i); },
                     [&](int32_t map) { return rt.tilemapPlace(self, x, y, map); });
 }
 GMFN(place_meeting) { return boolV(placeTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
@@ -283,7 +283,7 @@ GMFN(move_and_collide) {
 GMFN(place_free) {
     bool free = true;
     rt.forEachInstanceOf(-1, [&](Instance* i) {
-        if (free && i != self && i->solid && rt.instancesCollide(self, D(0), D(1), i)) free = false;
+        if (free && i != self && i->solid && Runner::sameSpace(self, i) && rt.instancesCollide(self, D(0), D(1), i)) free = false;
     });
     return boolV(free);
 }
@@ -291,22 +291,33 @@ GMFN(place_empty) {  // (x, y, [target])
     return boolV(placeTarget(rt, self, other, D(0), D(1), argc > 2 ? ARG(2) : Value(double(INST_ALL))).num() == kNoone);
 }
 static Value positionTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
-    return firstHit(rt, self, other, target, [&](Instance* i) { return rt.pointInInstance(i, x, y, true); },
+    return firstHit(rt, self, other, target, [&](Instance* i) { return Runner::sameSpace(self, i) && rt.pointInInstance(i, x, y, true); },
                     [&](int32_t map) { return rt.tilemapPoint(map, x, y, true); });
 }
 GMFN(position_meeting) { return boolV(positionTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
-GMFN(instance_position) { return positionTarget(rt, self, other, D(0), D(1), ARG(2)); }
+GMFN(instance_position) {
+    Value found = positionTarget(rt, self, other, D(0), D(1), ARG(2));
+    return found.num() == kNoone ? refV(RefKind::Instance, kNoone) : found;
+}
 GMFN(position_empty) {
     bool empty = true;
     rt.forEachInstanceOf(-1, [&](Instance* i) {
-        if (empty && rt.pointInInstance(i, D(0), D(1), true)) empty = false;
+        if (empty && Runner::sameSpace(self, i) && rt.pointInInstance(i, D(0), D(1), true)) empty = false;
     });
     return boolV(empty);
+}
+GMFN(position_change) {  // (x, y, object, perf): instance_change for everything at the point
+    std::vector<Instance*> hits;
+    rt.forEachInstanceOf(-1, [&](Instance* i) {
+        if (Runner::sameSpace(self, i) && rt.pointInInstance(i, D(0), D(1), true)) hits.push_back(i);
+    });
+    for (Instance* i : hits) fn_instance_change(rt, i, i, 2, args + 2);
+    return Value();
 }
 GMFN(position_destroy) {
     std::vector<Instance*> hits;
     rt.forEachInstanceOf(-1, [&](Instance* i) {
-        if (rt.pointInInstance(i, D(0), D(1), true)) hits.push_back(i);
+        if (Runner::sameSpace(self, i) && rt.pointInInstance(i, D(0), D(1), true)) hits.push_back(i);
     });
     for (Instance* i : hits) rt.destroyInstance(i);
     return Value();
@@ -377,13 +388,13 @@ GMFN(collision_point_list) {
 }
 GMFN(instance_position_list) {  // (x, y, target, list, ordered)
     return listHits(rt, self, other, ARG(2), I(3), B(4), D(0), D(1),
-                    [&](Instance* i) { return rt.pointInInstance(i, D(0), D(1), true); },
+                    [&](Instance* i) { return Runner::sameSpace(self, i) && rt.pointInInstance(i, D(0), D(1), true); },
                     [&](int32_t map) { return rt.tilemapPoint(map, D(0), D(1), true); });
 }
 GMFN(instance_place_list) {
     if (!self) return Value(0.0);
     return listHits(rt, self, other, ARG(2), I(3), B(4), D(0), D(1),
-                    [&](Instance* i) { return i != self && rt.instancesCollide(self, D(0), D(1), i); },
+                    [&](Instance* i) { return i != self && Runner::sameSpace(self, i) && rt.instancesCollide(self, D(0), D(1), i); },
                     [&](int32_t map) { return rt.tilemapPlace(self, D(0), D(1), map); });
 }
 
@@ -1082,7 +1093,7 @@ void registerInstanceBuiltins(Runner& rt) {
     GMREG(instance_create); GMREG(instance_destroy); GMREG(instance_exists); GMREG(instance_number);
     GMREG(instance_find); GMREG(instance_nearest); GMREG(instance_furthest); GMREG(instance_change);
     GMREG(instance_copy); GMREG(place_meeting); GMREG(move_and_collide); GMREG(instance_place); GMREG(place_free); GMREG(place_empty);
-    GMREG(position_meeting); GMREG(instance_position); GMREG(position_empty); GMREG(position_destroy);
+    GMREG(position_meeting); GMREG(instance_position); GMREG(position_empty); GMREG(position_destroy); GMREG(position_change);
     GMREG(collision_rectangle); GMREG(collision_point); GMREG(collision_line); GMREG(collision_circle);
     GMREG(collision_ellipse); GMREG(collision_circle_list); GMREG(collision_rectangle_list);
     GMREG(collision_point_list); GMREG(collision_line_list); GMREG(collision_ellipse_list); GMREG(instance_place_list);

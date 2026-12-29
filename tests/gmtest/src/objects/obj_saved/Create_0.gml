@@ -1,0 +1,10 @@
+gmt_save_event("create");
+number = 1.5; text = "hé"; list = [1, [2, "x"], undefined, true, int64(5)]; same = list;
+data = { a: 1, inner: { b: list } }; data.back = data;
+made = new gmt_saved_thing(7);
+call = function() { return number * 2; };
+free = method(undefined, function(_v) { return _v + 1; });
+maths = abs;
+weak = weak_ref_create(made);
+alarm[1] = 100; image_angle = 30; image_blend = c_red; direction = 45; speed = 0;
+kept = self;

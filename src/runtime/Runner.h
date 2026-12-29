@@ -29,6 +29,7 @@ struct FileStore;
 struct ParticleStore;
 struct TimeSourceStore;
 struct SequenceStore;
+class UILayers;
 
 // Event sub-types used by the runtime.
 enum StepKind : uint32_t { STEP_NORMAL = 0, STEP_BEGIN = 1, STEP_END = 2 };
@@ -140,10 +141,17 @@ struct LayerElement {
     std::vector<uint32_t> tiles;
     double tileFrame = 0;  // animation frame of its tile set (Runner::updateLayers)
     uint32_t tileMask = 0x7FFFFFFF;  // tilemap_set_mask: ANDed with the tile data when drawn
+    // On a UI layer (UILayers.cpp): its place among the others, whether it isn't drawn, the rectangle
+    // it is cut off at (left, top, right, bottom), and the area a tiled sprite fills.
+    double order = 0;
+    bool hidden = false, clipped = false;
+    double clip[4] = {0, 0, 0, 0}, tileArea[4] = {0, 0, 0, 0};
 };
 
 struct Layer {
+    enum Space : int32_t { Room = 0, View = 2, Gui = 4 };  // UI layers are in a view, or on the GUI
     int32_t id = 0;
+    int32_t space = Room;
     std::string name;
     double depth = 0;
     bool visible = true, dynamic = false;  // dynamic: created at run time (layer_create)
@@ -194,6 +202,7 @@ public:
     std::unique_ptr<ParticleStore> particles;
     std::unique_ptr<SkeletonStore, void (*)(SkeletonStore*)> skeletons{nullptr, destroySkeletonStore};
     std::unique_ptr<SequenceStore> sequences;
+    std::unique_ptr<UILayers> ui;
     std::unique_ptr<TimeSourceStore> timeSources;
     std::shared_ptr<class PhysicsWorld> physics;  // of the room, when it has one
     std::string gameDir, saveDir;
@@ -247,6 +256,12 @@ public:
                 if (live(byObject[o][i])) f(byObject[o][i]);
     }
     static bool live(const Instance* i) { return !i->destroyed && i->active; }
+    // Instances on UI layers only meet others on UI layers of their kind (self: null for none).
+    static bool sameSpace(const Instance* self, const Instance* i) { return (self ? self->uiSpace : 0) == i->uiSpace; }
+    // For the collision_* functions: those called in the room find instances of UI layers too.
+    static bool inReach(const Instance* self, const Instance* i) { return !self || !self->uiSpace || self->uiSpace == i->uiSpace; }
+    // The mouse where inst is: in the room, a view or on the GUI.
+    void mouseFor(const Instance* inst, double& x, double& y);
     bool objectIs(int32_t object, int32_t ancestor) const;
     int instanceCountOf(int32_t object);
     void setActive(Instance* inst, bool active);
@@ -365,6 +380,7 @@ public:
                 vm.currentCodeName().c_str(), static_cast<unsigned long long>(stepCount));
         pendingRoom = r;
     }
+    std::vector<uint8_t> pendingState;  // game_load: the state to go back to at the end of the step
     int32_t roomOrderIndex(int32_t r) const;
     int32_t roomNext(int32_t r) const;
     int32_t roomPrevious(int32_t r) const;
@@ -424,6 +440,8 @@ public:
 
 private:
     friend class PhysicsWorld;
+    friend class SaveState;
+    void loadSavedState();  // game_load (SaveStateLib)
     void buildEventTables();
     void prefetchRoomTextures();
     void loadRoom(int32_t r, bool first);
@@ -447,6 +465,7 @@ private:
     void debugDump();
     void freeInstance(Instance* inst);
     std::vector<Instance*> snapshot();
+    std::vector<Instance*> roomEventOrder();
 
     double startTime_ = 0;
     bool started_ = false;

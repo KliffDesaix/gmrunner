@@ -17,6 +17,7 @@ namespace gm {
 
 class Runner;
 struct Instance;
+struct TextElement;
 
 class Graphics {
 public:
@@ -34,6 +35,7 @@ public:
     void windowToScreen(double wx, double wy, double& sx, double& sy) const;
     void windowToView(int view, double wx, double wy, double& rx, double& ry) const;
     void portScale(double& sx, double& sy) const;
+    bool drawingGui_ = false;
     int applicationWidth() const { return appW_; }
     int applicationHeight() const { return appH_; }
     uint32_t windowColor = 0;  // window_set_colour: around the game image
@@ -46,6 +48,7 @@ public:
     void setGuiSize(double w, double h);
     void setGuiMaximize(double xscale, double yscale, double xoffset, double yoffset);
     double guiWidth() const;
+    void textElementSize(const TextElement& t, double& w, double& h);  // before its scale
     double guiHeight() const;
     void windowToGui(double wx, double wy, double& gx, double& gy) const;
     bool appSurfaceAutoDraw = true;
@@ -62,6 +65,7 @@ public:
     bool presentIntegerScale = false;
     int presentRotation = 0;  // 0 or 90/270 for vertical (TATE) handheld play
     bool readBackbuffer(std::vector<uint8_t>& rgba, int& w, int& h);
+    bool drawingGui() const { return drawingGui_; }  // from the first Draw GUI event to the last
 
     // ---- draw state
     uint32_t color = 0xFFFFFF;
@@ -266,6 +270,7 @@ public:
     bool writeSurface(int id, const uint8_t* rgba, int w, int h);
     // A new texture page (run-time sprites); returns its index.
     int addPage(int w, int h, std::vector<uint8_t> rgba);
+    void removePage(int index);  // a page addPage made: nothing may draw from it any more
 
     // Texture page access for fonts and screenshots.
     struct Page {
@@ -320,7 +325,22 @@ private:
                       double ys, double rot, uint32_t col, double a, double ox = 0, double oy = 0);
     void drawLayer(int32_t layerId, uint32_t drawSubtype);
     void drawParticleElement(const LayerElement& e);
+    struct TextBlock {
+        struct Line {
+            std::string text;
+            double width, y;
+            int words;
+            bool paragraphEnd;
+        };
+        std::vector<Line> lines;
+        double longest = 0, height = 0;
+    };
+    double textElementWidth(const std::string& s, double charSpacing);  // in the current font
+    TextBlock layOutText(const TextElement& t);
     void drawTextElement(const LayerElement& e);
+    void drawTiledElement(const LayerElement& e);
+    void drawUILayers(uint32_t subtype);
+    void clipElement(const LayerElement& e);
     void drawBackgroundElement(const struct Layer& L, const struct LayerElement& e);
     void drawTilemap(const struct Layer& L, const struct LayerElement& e);
     void drawTexRect(uint32_t tex, int texW, int texH, double sx, double sy, double sw, double sh, double lx,

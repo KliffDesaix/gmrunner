@@ -20,17 +20,17 @@ its own VM and runtime. You supply the game files you own.
 |---|---|
 | `data.win` loader + disassembler | GMS 1.4 and GMS2 up to 2026 (PNG, QOI and bzip2+QOI textures, room layers and layer effects, tilesets, audio groups, animation curves, asset tags) |
 | Bytecode VM | all GMS 1.4 opcodes, `with`, scripts, arrays (copied on write as each version does, following the copy-on-write option), 2D arrays; GMS 2.3+ functions, methods, structs, constructors and statics, `callv`, global scripts, the 2023 `dup` swap form and variable hashes |
-| Runtime | rooms, persistent rooms/instances, object inheritance, all event types, alarms, timelines, paths, views, tiles, backgrounds, activation; GMS2 layers (scripts, shaders), cameras, tile maps, asset layers, sequences, Clean Up events, time sources, async events, particle systems and emitters |
+| Runtime | rooms, persistent rooms/instances, object inheritance, all event types, alarms, timelines, paths, views, tiles, backgrounds, activation; GMS2 layers (scripts, shaders), cameras, tile maps, asset layers, sequences, Clean Up events, time sources, async events, particle systems and emitters; flex panels and UI layers; `game_save` / `game_load` |
 | Collision | bounding boxes (scale/rotation), precise per-pixel masks, ellipse and diamond masks, tile maps |
 | Physics | GameMaker's physics worlds, fixtures, joints and particles, on LiquidFun (Box2D), the library GameMaker uses |
-| Networking | TCP and UDP sockets with GameMaker's own packet format, servers and clients; no web sockets, and HTTP requests fail as if offline. Not on Android (the app doesn't ask for network access) |
+| Networking | TCP and UDP sockets with GameMaker's own packet format, web sockets (`ws://`; no encrypted `wss://`), servers and clients. HTTP requests fail as if offline; no online services (achievements, GX.games' rollback multiplayer) |
 | Graphics | OpenGL 2.1 / GLES 2, batched sprites/text/primitives, TrueType fonts (`font_add`, and Liberation fonts standing in for the default font: Mono with GameMaker 2's metrics, Sans for 1.4's Arial), surfaces, application surface, blend modes, fog, alpha test, the game's own GLSL ES shaders; surface formats the graphics driver has; vertex buffers, matrices, depth, culling and lighting for 3D; run-time sprites, layer filters (with the filter shaders the game ships) |
 | Audio | software mixer: embedded WAV, streamed OGG, gain fades, pitch, positions, looping and loop points; emitters, listener and falloff models, audio group gain, sync groups, buses (effects not processed); keeps time without an audio device |
 | Video | `video_*`, picture and sound in sync: FFmpeg on desktop (when installed), Switch and PortMaster, the system's decoders on Android (MediaCodec) and iOS (AVFoundation) |
 | Input | keyboard (with `keyboard_set_map`), gamepads, mouse, touch (`device_mouse_*` 0-4); on Switch a stick-driven pointer for mouse games; controller and on-screen buttons mapped per game to keys and gamepad buttons (chosen from the game's code, changed in an in-game menu) |
 | Extensions | native (DLL) functions return 0 or ""; FMODGMS (FMOD) is emulated on the runner's audio |
 | Files | ini, text and binary files, per-game save directory |
-| Built-ins | ~2000 GML functions (incl. aliases and platform stubs) and ~200 built-in variables |
+| Built-ins | ~2200 GML functions (incl. aliases and platform stubs) and ~200 built-in variables |
 | Switch | `switch/Makefile` builds `gmrunner.nro` (SDL2 + GLES2); same GLES path verified on Mesa, not yet run on hardware. See [docs/SWITCH.md](docs/SWITCH.md) |
 | Android, iOS | `android/` (Gradle) and `tools/ios/build.sh` (Xcode): a game list in each platform's own design (Material 3 Expressive, SwiftUI with Liquid Glass), on-screen controls, games copied into the app's folder. See [docs/MOBILE.md](docs/MOBILE.md) |
 | Linux handhelds | `tools/portmaster/build.sh` builds an arm64 PortMaster runner (SDL2 + GLES2, fullscreen); `tools/portmaster/make-port.sh` makes a port per game. See [docs/PORTMASTER.md](docs/PORTMASTER.md) |

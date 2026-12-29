@@ -30,8 +30,22 @@ function gmt_check(_name, _func) {
     gmt_start(_name);
     var _result;
     try { _result = gmt_show(_func()); }
-    catch (_e) { _result = "error"; show_debug_message(_name + ": " + (is_struct(_e) ? _e.message : string(_e))); }
+    catch (_e) { _result = "error"; gmt_note(_name, is_struct(_e) ? _e.message : string(_e)); }
     gmt_log(_name, _result);
+}
+
+// Things to read rather than to compare (how an error is worded) go to a file of their own.
+function gmt_note(_name, _text) {
+    show_debug_message(_name + ": " + _text);
+    var _f = file_text_open_append("gmtest_notes.txt");
+    file_text_write_string(_f, _name + ": " + string_replace_all(_text, "\n", " | "));
+    file_text_writeln(_f);
+    file_text_close(_f);
+}
+// One value of a test with many, so that an error in it doesn't hide the others.
+function gmt_try(_func) {
+    try { return gmt_show(_func()); }
+    catch (_e) { return "error"; }
 }
 
 // The test about to run is kept in a file: when it takes the whole game down, the next run logs
@@ -55,6 +69,7 @@ function gmt_resume() {
     }
     if (_name == "" || !file_exists("gmtest_results.txt")) {
         if (file_exists("gmtest_results.txt")) file_delete("gmtest_results.txt");
+        if (file_exists("gmtest_notes.txt")) file_delete("gmtest_notes.txt");
         return;
     }
     var _f = file_text_open_read("gmtest_results.txt"), _done = {};
