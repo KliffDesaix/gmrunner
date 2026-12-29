@@ -1,0 +1,12 @@
+# Results that differ from GameMaker's on purpose, "name: why". tools/gmtest.sh doesn't compare these.
+map.json_decode_invalid: ids count from 0; GameMaker's runner starts with maps of its own
+map.json_decode_empty: the same
+str.last_pos_ext: GameMaker reads outside the text for a start position before it
+math.lengthdir: exact at right angles; GameMaker rounds to single precision (-0.0000004 instead of 0)
+random.shuffles: ds_list_shuffle and array_shuffle draw in an order that isn't known
+random.grid_shuffle: the same for ds_grid_shuffle
+colour.make: components below 0 depend on the processor in GameMaker
+ini.parse: GameMaker's macOS runner loses keys next to comments and empty values; gmRunner keeps them
+dir.create: file_exists of a folder is 1 only on macOS
+name.parts: filename_drive returns the whole path only on macOS
+name.parts_windows: the same

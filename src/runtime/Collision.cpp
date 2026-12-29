@@ -208,47 +208,55 @@ bool Runner::lineInInstance(const Instance* inst, double x1, double y1, double x
 
 namespace {
 
+// In single precision, as GameMaker's: path lengths are compared with ==, positions add up.
 struct PathPolyline {
     std::vector<PathPoint> pts;
-    std::vector<double> cum;  // cumulative length at each point
-    double length = 0;
+    std::vector<float> cum;  // cumulative length at each point
+    float length = 0;
 };
+
+// The curve with control points a, b, c (starting and ending in the middle of a-b and b-c when called
+// from buildPolyline) as points, halved `depth` times or until a side is at most 4 long.
+void curvePoints(std::vector<PathPoint>& out, int depth, const PathPoint& a, const PathPoint& b, const PathPoint& c) {
+    if (depth == 0) return;
+    auto mid = [](const PathPoint& p, const PathPoint& q) {
+        return PathPoint{(p.x + q.x) / 2, (p.y + q.y) / 2, (p.speed + q.speed) / 2};
+    };
+    auto longSide = [&](const PathPoint& p) {
+        return (b.x - p.x) * (b.x - p.x) + (b.y - p.y) * (b.y - p.y) > 16;
+    };
+    PathPoint m{(a.x + b.x + b.x + c.x) / 4, (a.y + b.y + b.y + c.y) / 4, (a.speed + b.speed + b.speed + c.speed) / 4};
+    if (longSide(a)) curvePoints(out, depth - 1, a, mid(a, b), m);
+    out.push_back(m);
+    if (longSide(c)) curvePoints(out, depth - 1, m, mid(b, c), c);
+}
 
 PathPolyline buildPolyline(const Path& p) {
     PathPolyline out;
     const auto& src = p.points;
     if (src.empty()) return out;
-    if (!p.smooth || src.size() < 3) {
+    if (!p.smooth) {
         out.pts = src;
-        if (p.closed && src.size() > 1) out.pts.push_back(src[0]);
+        if (p.closed) out.pts.push_back(src[0]);
     } else {
-        // Quadratic curves between segment midpoints, with each point as the control point.
-        std::vector<PathPoint> s = src;
-        if (p.closed) {
-            s.push_back(src[0]);
-            s.push_back(src[1]);
-        }
-        int sub = 4 * static_cast<int>(std::max<uint32_t>(1, p.precision));
+        // Curves between the middles of the sides, with each point as the control point. An open path
+        // goes straight from its first point to the first middle and from the last middle to its end.
+        size_t n = src.size();
         auto mid = [](const PathPoint& a, const PathPoint& b) {
             return PathPoint{(a.x + b.x) / 2, (a.y + b.y) / 2, (a.speed + b.speed) / 2};
         };
-        PathPoint start = p.closed ? mid(s[0], s[1]) : s[0];
-        out.pts.push_back(start);
-        for (size_t i = 1; i + 1 < s.size(); i++) {
-            PathPoint a = (i == 1 && !p.closed) ? s[0] : mid(s[i - 1], s[i]);
-            PathPoint c = (i + 2 == s.size() && !p.closed) ? s[i + 1] : mid(s[i], s[i + 1]);
-            const PathPoint& ctl = s[i];
-            for (int k = 1; k <= sub; k++) {
-                float t = static_cast<float>(k) / sub, u = 1 - t;
-                out.pts.push_back({u * u * a.x + 2 * u * t * ctl.x + t * t * c.x,
-                                   u * u * a.y + 2 * u * t * ctl.y + t * t * c.y,
-                                   u * u * a.speed + 2 * u * t * ctl.speed + t * t * c.speed});
-            }
+        if (!p.closed) out.pts.push_back(src[0]);
+        size_t curves = p.closed ? n : n > 2 ? n - 2 : 0;
+        for (size_t i = 0; i < curves; i++) {
+            const PathPoint &a = src[i], &b = src[(i + 1) % n], &c = src[(i + 2) % n];
+            curvePoints(out.pts, static_cast<int>(std::min<uint32_t>(8, p.precision)), mid(a, b), b, mid(b, c));
         }
+        if (!p.closed) out.pts.push_back(src[n - 1]);
+        else if (!out.pts.empty()) out.pts.push_back(PathPoint(out.pts[0]));
     }
     out.cum.resize(out.pts.size(), 0);
     for (size_t i = 1; i < out.pts.size(); i++) {
-        double dx = out.pts[i].x - out.pts[i - 1].x, dy = out.pts[i].y - out.pts[i - 1].y;
+        float dx = out.pts[i].x - out.pts[i - 1].x, dy = out.pts[i].y - out.pts[i - 1].y;
         out.cum[i] = out.cum[i - 1] + std::sqrt(dx * dx + dy * dy);
     }
     out.length = out.cum.empty() ? 0 : out.cum.back();
@@ -271,14 +279,14 @@ const PathPolyline& polyline(const Runner& rt, int32_t index) {
 PathPoint pointAt(const PathPolyline& pl, double pos) {
     if (pl.pts.empty()) return {0, 0, 100};
     if (pl.pts.size() == 1 || pl.length <= 0) return pl.pts[0];
-    double d = std::max(0.0, std::min(1.0, pos)) * pl.length;
+    float d = static_cast<float>(std::max(0.0, std::min(1.0, pos)) * pl.length);
     size_t i = std::upper_bound(pl.cum.begin(), pl.cum.end(), d) - pl.cum.begin();
     if (i == 0) return pl.pts[0];
     if (i >= pl.pts.size()) return pl.pts.back();
-    double seg = pl.cum[i] - pl.cum[i - 1];
-    float t = seg > 0 ? static_cast<float>((d - pl.cum[i - 1]) / seg) : 0.f;
+    float seg = pl.cum[i] - pl.cum[i - 1], l = d - pl.cum[i - 1];
     const PathPoint &a = pl.pts[i - 1], &b = pl.pts[i];
-    return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.speed + (b.speed - a.speed) * t};
+    if (seg <= 0) return a;
+    return {a.x + l * (b.x - a.x) / seg, a.y + l * (b.y - a.y) / seg, a.speed + l * (b.speed - a.speed) / seg};
 }
 
 }  // namespace

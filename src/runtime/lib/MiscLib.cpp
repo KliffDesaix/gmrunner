@@ -145,13 +145,13 @@ GMFN(rectangle_in_triangle) {
 
 // ---- strings and file names
 
-// "#" becomes a newline; "\#" stays a literal "#".
+// "#" becomes a newline (carriage return and line feed); "\#" stays a literal "#".
 GMFN(string_hash_to_newline) {
     std::string s = S(0), out;
     for (size_t i = 0; i < s.size(); i++) {
         if (s[i] == '#') {
             if (!out.empty() && i > 0 && s[i - 1] == '\\') out.back() = '#';
-            else out += '\n';
+            else out += "\r\n";
         } else {
             out += s[i];
         }
@@ -1074,8 +1074,7 @@ GMFN(surface_create_ext) {  // (name, w, h): an HTML5 canvas-backed surface else
 // Extension options (2022.2+) aren't loaded from the data: no option has a value.
 GMFN(extension_get_option_value) { GM_UNUSED_FN_ARGS; return Value(); }
 GMFN(extension_get_options) { GM_UNUSED_FN_ARGS; return rt.vm.newStruct(nullptr); }
-// Handles (typed references, 2023.8+) are plain numbers in this runner.
-GMFN(is_handle) { GM_UNUSED_FN_ARGS; return Value::boolean(false); }
+GMFN(is_handle) { return yesNo(ARG(0).isRef() || (gTypedRefs && ARG(0).isMethod() && !ARG(0).method()->isMethod)); }
 GMFN(audio_system_is_initialised) { return boolV(true); }
 static bool gMouseLocked = false;
 GMFN(window_mouse_set_locked) { gMouseLocked = B(0); return Value(); }
@@ -1138,14 +1137,14 @@ static Value weakAlive(Runner& rt, const Value& v) {
 GMFN(weak_ref_alive) { return weakAlive(rt, ARG(0)); }
 GMFN(weak_ref_any_alive) {  // (array, [offset], [length])
     GMArray* a = ARG(0).arr();
-    if (!a || a->rows.empty()) return boolV(false);
+    if (!a || a->rows.empty()) return yesNo(false);
     auto& r = a->rows[0];
     int n = static_cast<int>(r.size());
     int off = argc > 1 ? std::max(0, std::min(I(1), n)) : 0;
     int len = argc > 2 ? I(2) : n - off;
     for (int i = off; i < std::min(n, off + len); i++)
-        if (weakAlive(rt, r[i]).truthy()) return boolV(true);
-    return boolV(false);
+        if (weakAlive(rt, r[i]).truthy()) return yesNo(true);
+    return yesNo(false);
 }
 
 // ---- HTTP and dialogs. The runner makes no network requests, so HTTP calls fail the way they

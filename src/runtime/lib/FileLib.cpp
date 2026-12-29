@@ -1,5 +1,6 @@
 // file_*, file_text_*, ini_* and directory_* with a per-game save area.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -87,7 +88,7 @@ GMFN(md5_string_unicode) { return stringHash(S(0), true, false); }
 GMFN(sha1_string_utf8) { return stringHash(S(0), false, true); }
 GMFN(sha1_string_unicode) { return stringHash(S(0), true, true); }
 GMFN(file_exists) { return boolV(isFile(rt.files->readPath(S(0)))); }
-GMFN(file_delete) { return boolV(std::remove(rt.files->writePath(S(0)).c_str()) == 0); }
+GMFN(file_delete) { return yesNo(std::remove(rt.files->writePath(S(0)).c_str()) == 0); }
 GMFN(directory_exists) {
     std::string rel = rt.files->relative(S(0));
     return boolV(isDir(rt.saveDir + "/" + rel) || isDir(rt.gameDir + "/" + rel));
@@ -179,8 +180,15 @@ static Value openReadText(Runner& rt, const std::string& data) {
     std::string line;
     for (size_t i = 0; i <= data.size(); i++) {
         if (i == data.size() || data[i] == '\n') {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (i < data.size() || !line.empty()) f->lines.push_back(line);
+            std::string end = i < data.size() ? "\n" : "";
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+                end = "\r" + end;
+            }
+            if (i < data.size() || !line.empty()) {
+                f->lines.push_back(line);
+                f->ends.push_back(end);
+            }
             line.clear();
         } else {
             line += data[i];
@@ -312,14 +320,17 @@ GMFN(file_text_read_real) {
 GMFN(file_text_readln) {
     TextFile* f = text(rt, I(0));
     if (!f || f->line >= f->lines.size()) return Value("");
-    std::string rest = f->lines[f->line].substr(std::min(f->col, f->lines[f->line].size()));
+    // The rest of the line and its line break.
+    std::string rest = f->lines[f->line].substr(std::min(f->col, f->lines[f->line].size())) + f->ends[f->line];
     f->line++;
     f->col = 0;
     return Value(rest);
 }
 GMFN(file_text_eof) {
     TextFile* f = text(rt, I(0));
-    return boolV(!f || f->line >= f->lines.size());
+    if (!f || f->line >= f->lines.size()) return boolV(true);
+    // At the end of a last line without a line break there is nothing more either.
+    return boolV(f->line + 1 == f->lines.size() && f->ends[f->line].empty() && f->col >= f->lines[f->line].size());
 }
 GMFN(file_text_eoln) {
     TextFile* f = text(rt, I(0));
@@ -331,9 +342,16 @@ GMFN(file_text_write_string) {
 }
 GMFN(file_text_write_real) {
     if (TextFile* f = text(rt, I(0))) {
-        char buf[64];
-        snprintf(buf, sizeof buf, " %.6f", D(1));
+        // The shortest text that reads back as the same number, and a space.
+        double d = D(1);
+        char buf[400];
+        for (int digits = 6; digits <= 17; digits++) {
+            snprintf(buf, sizeof buf, "%.*g", digits, d);
+            if (std::strtod(buf, nullptr) == d) break;
+        }
+        if (d == std::floor(d) && std::fabs(d) < 1e15) snprintf(buf, sizeof buf, "%.0f", d);
         f->out += buf;
+        f->out += ' ';
     }
     return Value();
 }
@@ -367,7 +385,7 @@ static void iniParse(IniFile& ini, const std::string& data) {
         while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
         if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
         if (!ini.sections.count(section)) ini.sectionOrder.push_back(section);
-        ini.sections[section][k] = v;
+        ini.sections[section].set(k, v);
     }
 }
 static std::string iniSerialize(const IniFile& ini) {
@@ -376,7 +394,7 @@ static std::string iniSerialize(const IniFile& ini) {
         auto it = ini.sections.find(name);
         if (it == ini.sections.end()) continue;
         out += "[" + name + "]\r\n";
-        for (auto& [k, v] : it->second) out += k + "=\"" + v + "\"\r\n";
+        for (auto& [k, v] : it->second.items) out += k + "=\"" + v + "\"\r\n";
     }
     return out;
 }
@@ -414,8 +432,7 @@ static const std::string* iniFind(Runner& rt, const std::string& sec, const std:
     if (!ini) return nullptr;
     auto s = ini->sections.find(sec);
     if (s == ini->sections.end()) return nullptr;
-    auto k = s->second.find(key);
-    return k == s->second.end() ? nullptr : &k->second;
+    return s->second.find(key);
 }
 GMFN(ini_read_string) {
     const std::string* v = iniFind(rt, S(0), S(1));
@@ -426,13 +443,15 @@ GMFN(ini_read_real) {
     if (!v) return Value(D(2));
     char* end = nullptr;
     double d = std::strtod(v->c_str(), &end);
-    return end == v->c_str() ? Value(D(2)) : Value(d);
+    // Text counts as 0 in GameMaker Studio 2. Games made with 1.4 get the default: there are settings
+    // files with "undefined" for keys that were never changed, which have to keep working.
+    return end == v->c_str() && !rt.dw.gen.gms2 ? Value(D(2)) : Value(d);
 }
 static void iniWrite(Runner& rt, const std::string& sec, const std::string& key, const std::string& val) {
     auto& ini = rt.files->ini;
     if (!ini) return;
     if (!ini->sections.count(sec)) ini->sectionOrder.push_back(sec);
-    ini->sections[sec][key] = val;
+    ini->sections[sec].set(key, val);
     ini->dirty = true;
 }
 GMFN(ini_write_string) { iniWrite(rt, S(0), S(1), ARG(2).toString()); return Value(); }

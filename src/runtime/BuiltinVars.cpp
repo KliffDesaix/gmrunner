@@ -80,7 +80,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_visible: return Value::boolean(self->visible);
         case BV_solid: return Value::boolean(self->solid);
         case BV_persistent: return Value::boolean(self->persistent);
-        case BV_id: return Value(static_cast<double>(self->id));
+        case BV_id: return refV(RefKind::Instance, self->id);
         case BV_object_index: return Value(static_cast<double>(self->object));
         case BV_alarm: {
             int a = slot(index, 12);

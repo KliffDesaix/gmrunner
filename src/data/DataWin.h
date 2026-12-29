@@ -155,7 +155,7 @@ struct AudioBlob {
 struct PathPoint { float x, y, speed; };
 struct Path {
     std::string_view name;
-    bool smooth = false, closed = false;
+    bool smooth = false, closed = true;
     uint32_t precision = 4;
     std::vector<PathPoint> points;
 };

@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "runtime/Builtins.h"
+#include "util/Deflate.h"
 #include "util/Fs.h"
 #include "util/Hash.h"
 #include "runtime/Stores.h"
@@ -91,11 +92,13 @@ float fromHalf(uint16_t h) {
     return f;
 }
 
-// Makes room for n bytes at pos. Grow buffers grow; wrap buffers wrap pos; fixed fail.
+// Makes room for n bytes at pos. Grow buffers double in size; wrap buffers wrap pos; fixed fail.
 bool reserve(Buffer& b, size_t& pos, size_t n) {
     if (pos + n <= b.data.size()) return true;
     if (b.type == BUF_GROW) {
-        b.data.resize(pos + n);
+        size_t size = std::max<size_t>(1, b.data.size());
+        while (size < pos + n) size *= 2;
+        b.data.resize(size);
         return true;
     }
     if (b.type == BUF_WRAP && !b.data.empty() && n <= b.data.size()) {
@@ -109,7 +112,6 @@ bool reserve(Buffer& b, size_t& pos, size_t n) {
 
 // Encodes one value of `type` at pos. Returns false when it doesn't fit.
 bool writeTyped(Buffer& b, size_t& pos, int type, const Value& v) {
-    pos = aligned(b, pos);
     if (type == T_STRING || type == T_TEXT) {
         std::string s = v.toString();
         size_t n = s.size() + (type == T_STRING ? 1 : 0);
@@ -138,38 +140,36 @@ bool writeTyped(Buffer& b, size_t& pos, int type, const Value& v) {
     return true;
 }
 
+// The value of `type` at pos, or undefined when it reaches past the end.
 Value readTyped(Buffer& b, size_t& pos, int type) {
-    pos = aligned(b, pos);
     if (b.type == BUF_WRAP && !b.data.empty() && pos >= b.data.size()) pos %= b.data.size();
-    if (type == T_STRING || type == T_TEXT) {
-        size_t start = std::min(pos, b.data.size());
-        if (type == T_STRING) {
-            size_t end = start;
-            while (end < b.data.size() && b.data[end]) end++;
-            pos = std::min(end + 1, b.data.size());
-            return Value(std::string(b.data.begin() + static_cast<long>(start), b.data.begin() + static_cast<long>(end)));
-        }
-        pos = b.data.size();
-        return Value(std::string(b.data.begin() + static_cast<long>(start), b.data.end()));
+    if (type == T_STRING || type == T_TEXT) {  // both end at a 0
+        size_t start = std::min(pos, b.data.size()), end = start;
+        while (end < b.data.size() && b.data[end]) end++;
+        pos = type == T_STRING ? std::min(end + 1, b.data.size()) : end;
+        return Value(std::string(b.data.begin() + static_cast<long>(start), b.data.begin() + static_cast<long>(end)));
     }
     size_t n = sizeOf(type);
+    if (!n || pos + n > b.data.size()) return Value();
     uint8_t raw[8] = {};
-    if (n && pos + n <= b.data.size()) std::memcpy(raw, b.data.data() + pos, n);
-    pos = std::min(pos + n, b.data.size());
+    std::memcpy(raw, b.data.data() + pos, n);
+    pos += n;
+    // GMS 2.3+ keeps whole numbers as whole number types.
+    auto whole = [](int32_t x) { return gRealBools ? Value::i32(x) : Value(static_cast<double>(x)); };
     switch (type) {
-        case T_U8: return Value(static_cast<double>(raw[0]));
-        case T_S8: return Value(static_cast<double>(static_cast<int8_t>(raw[0])));
-        case T_BOOL: return Value::boolean(raw[0] != 0);
-        case T_U16: { uint16_t x; std::memcpy(&x, raw, 2); return Value(static_cast<double>(x)); }
-        case T_S16: { int16_t x; std::memcpy(&x, raw, 2); return Value(static_cast<double>(x)); }
-        case T_U32: { uint32_t x; std::memcpy(&x, raw, 4); return Value(static_cast<double>(x)); }
-        case T_S32: { int32_t x; std::memcpy(&x, raw, 4); return Value(static_cast<double>(x)); }
+        case T_U8: return whole(raw[0]);
+        case T_S8: return whole(static_cast<int8_t>(raw[0]));
+        case T_BOOL: return whole(raw[0] != 0);
+        case T_U16: { uint16_t x; std::memcpy(&x, raw, 2); return whole(x); }
+        case T_S16: { int16_t x; std::memcpy(&x, raw, 2); return whole(x); }
+        case T_U32: { uint32_t x; std::memcpy(&x, raw, 4); return gRealBools ? Value::i64(x) : Value(static_cast<double>(x)); }
+        case T_S32: { int32_t x; std::memcpy(&x, raw, 4); return whole(x); }
         case T_F16: { uint16_t x; std::memcpy(&x, raw, 2); return Value(static_cast<double>(fromHalf(x))); }
         case T_F32: { float x; std::memcpy(&x, raw, 4); return Value(static_cast<double>(x)); }
         case T_F64: { double x; std::memcpy(&x, raw, 8); return Value(x); }
         case T_U64: { uint64_t x; std::memcpy(&x, raw, 8); return Value::i64(static_cast<int64_t>(x)); }
     }
-    return Value(0.0);
+    return Value();
 }
 
 const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -209,31 +209,7 @@ uint32_t crc32(const uint8_t* p, size_t n) {
         c ^= p[i];
         for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
     }
-    return ~c;
-}
-
-// zlib stream using stored (uncompressed) deflate blocks: valid for any zlib reader.
-std::vector<uint8_t> zlibStore(const uint8_t* p, size_t n) {
-    std::vector<uint8_t> out = {0x78, 0x01};
-    size_t i = 0;
-    do {
-        size_t len = std::min<size_t>(65535, n - i);
-        out.push_back(i + len >= n ? 1 : 0);
-        out.push_back(static_cast<uint8_t>(len));
-        out.push_back(static_cast<uint8_t>(len >> 8));
-        out.push_back(static_cast<uint8_t>(~len));
-        out.push_back(static_cast<uint8_t>(~len >> 8));
-        out.insert(out.end(), p + i, p + i + len);
-        i += len;
-    } while (i < n);
-    uint32_t a = 1, b = 0;
-    for (size_t k = 0; k < n; k++) {
-        a = (a + p[k]) % 65521;
-        b = (b + a) % 65521;
-    }
-    uint32_t adler = (b << 16) | a;
-    for (int s = 24; s >= 0; s -= 8) out.push_back(static_cast<uint8_t>(adler >> s));
-    return out;
+    return c;  // without the usual last inversion, as GameMaker's
 }
 
 // Clamps [offset, offset + size) to the buffer.
@@ -244,6 +220,13 @@ void clampRange(const Buffer& b, long& off, long& size) {
 }
 
 }  // namespace
+
+// The buffer an id names; using one that doesn't exist is an error in GameMaker.
+static Buffer* named(Runner& rt, const Value& id) {
+    Buffer* b = buf(id.toInt());
+    if (!b) rt.vm.error("buffer " + std::to_string(id.toInt()) + " does not exist");
+    return b;
+}
 
 // For vertex buffers (VertexLib): a buffer's bytes, and a new buffer holding given bytes.
 std::vector<uint8_t>* bufferBytes(int id) {
@@ -263,58 +246,70 @@ GMFN(buffer_create) {
     b->data.resize(static_cast<size_t>(std::max(0, I(0))));
     b->type = argc > 1 ? I(1) : BUF_GROW;
     b->align = std::max(1, argc > 2 ? I(2) : 1);
-    return Value(static_cast<double>(addBuffer(std::move(b))));
+    return refV(RefKind::Buffer, addBuffer(std::move(b)));
 }
 GMFN(buffer_delete) {
     if (buf(I(0))) g_buffers[I(0)].reset();
     return Value();
 }
-GMFN(buffer_exists) { return boolV(buf(I(0)) != nullptr); }
-GMFN(buffer_get_size) { Buffer* b = buf(I(0)); return Value(b ? static_cast<double>(b->data.size()) : 0.0); }
-GMFN(buffer_get_type) { Buffer* b = buf(I(0)); return Value(b ? static_cast<double>(b->type) : -1.0); }
-GMFN(buffer_get_alignment) { Buffer* b = buf(I(0)); return Value(b ? static_cast<double>(b->align) : 0.0); }
+GMFN(buffer_exists) { return yesNo(buf(I(0)) != nullptr); }
+GMFN(buffer_get_size) { Buffer* b = named(rt, ARG(0)); return Value(b ? static_cast<double>(b->data.size()) : 0.0); }
+GMFN(buffer_get_type) { Buffer* b = named(rt, ARG(0)); return Value(b ? static_cast<double>(b->type) : -1.0); }
+GMFN(buffer_get_alignment) { Buffer* b = named(rt, ARG(0)); return Value(b ? static_cast<double>(b->align) : 0.0); }
 GMFN(buffer_sizeof) { return Value(static_cast<double>(sizeOf(I(0)))); }
-GMFN(buffer_tell) { Buffer* b = buf(I(0)); return Value(b ? static_cast<double>(b->pos) : 0.0); }
-GMFN(buffer_seek) {
-    if (Buffer* b = buf(I(0))) {
-        long size = static_cast<long>(b->data.size());
-        long base = I(1) == 0 ? 0 : (I(1) == 1 ? static_cast<long>(b->pos) : size);
-        long p = base + static_cast<long>(D(2));
-        if (b->type == BUF_WRAP && size > 0) p = ((p % size) + size) % size;
-        b->pos = static_cast<size_t>(std::max(0L, std::min(p, size)));
+GMFN(buffer_tell) { Buffer* b = named(rt, ARG(0)); return Value(b ? static_cast<double>(b->pos) : 0.0); }
+GMFN(buffer_seek) {  // (buffer, from, offset): the new position, which may be past the end
+    Buffer* b = named(rt, ARG(0));
+    if (!b) return Value();
+    long size = static_cast<long>(b->data.size()), offset = static_cast<long>(D(2)), p = 0;
+    switch (I(1)) {
+        case 0: p = offset; break;
+        case 1: p = static_cast<long>(b->pos) + offset; break;
+        default: p = std::min(size, size - offset); break;  // counted back from the end
     }
-    return Value();
+    if (b->type == BUF_WRAP && size > 0) p = ((p % size) + size) % size;
+    b->pos = static_cast<size_t>(std::max(0L, p));
+    return Value(static_cast<double>(b->pos));
 }
 GMFN(buffer_resize) {
-    if (Buffer* b = buf(I(0))) {
+    if (Buffer* b = named(rt, ARG(0))) {
         b->data.resize(static_cast<size_t>(std::max(0, I(1))));
-        b->pos = std::min(b->pos, b->data.size());
+        if (b->pos > b->data.size()) b->pos = 0;
     }
     return Value();
 }
-GMFN(buffer_write) {
-    Buffer* b = buf(I(0));
+GMFN(buffer_write) {  // 0, or -2 when it doesn't fit
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value(-1.0);
-    return Value(writeTyped(*b, b->pos, I(1), ARG(2)) ? 0.0 : -1.0);
+    size_t p = aligned(*b, b->pos);
+    if (!writeTyped(*b, p, I(1), ARG(2))) return Value(-2.0);
+    b->pos = p;
+    return Value(0.0);
 }
 GMFN(buffer_read) {
-    Buffer* b = buf(I(0));
-    return b ? readTyped(*b, b->pos, I(1)) : Value();
+    Buffer* b = named(rt, ARG(0));
+    if (!b) return Value();
+    b->pos = aligned(*b, b->pos);
+    Value v = readTyped(*b, b->pos, I(1));
+    if (!v.isUndefined()) return v;
+    rt.vm.error("buffer_read past the end of the buffer");
+    b->pos = std::max(b->pos, b->data.size());
+    return Value(0.0);
 }
 GMFN(buffer_poke) {
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value(-1.0);
     size_t p = static_cast<size_t>(std::max(0, I(1)));
     if (b->type == BUF_GROW && sizeOf(I(2)) && p + sizeOf(I(2)) > b->data.size()) return Value(-1.0);
     return Value(writeTyped(*b, p, I(2), ARG(3)) ? 0.0 : -1.0);
 }
-GMFN(buffer_peek) {
-    Buffer* b = buf(I(0));
+GMFN(buffer_peek) {  // undefined outside the buffer
+    Buffer* b = named(rt, ARG(0));
     size_t p = static_cast<size_t>(std::max(0, I(1)));
     return b ? readTyped(*b, p, I(2)) : Value();
 }
 GMFN(buffer_fill) {  // buffer_fill(buffer, offset, type, value, size)
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value();
     size_t p = static_cast<size_t>(std::max(0, I(1)));
     size_t end = std::min(b->data.size(), p + static_cast<size_t>(std::max(0, I(4))));
@@ -323,7 +318,7 @@ GMFN(buffer_fill) {  // buffer_fill(buffer, offset, type, value, size)
     return Value();
 }
 GMFN(buffer_copy) {  // buffer_copy(src, src_offset, size, dest, dest_offset)
-    Buffer *s = buf(I(0)), *d = buf(I(3));
+    Buffer *s = named(rt, ARG(0)), *d = named(rt, ARG(3));
     if (!s || !d) return Value();
     long off = I(1), size = I(2);
     clampRange(*s, off, size);
@@ -339,10 +334,10 @@ GMFN(buffer_load) {
     auto b = std::make_unique<Buffer>();
     b->type = BUF_GROW;
     if (!readFile(rt.files->readPath(S(0)), b->data)) return Value(-1.0);
-    return Value(static_cast<double>(addBuffer(std::move(b))));
+    return refV(RefKind::Buffer, addBuffer(std::move(b)));
 }
 GMFN(buffer_load_ext) {  // buffer_load_ext(buffer, filename, offset)
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     std::vector<uint8_t> in;
     if (!b || !readFile(rt.files->readPath(S(1)), in)) return Value();
     size_t off = static_cast<size_t>(std::max(0, I(2)));
@@ -354,7 +349,7 @@ GMFN(buffer_load_ext) {  // buffer_load_ext(buffer, filename, offset)
     return Value();
 }
 GMFN(buffer_load_partial) {  // (buffer, filename, src_offset, src_len, dest_offset)
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     std::vector<uint8_t> in;
     if (!b || !readFile(rt.files->readPath(S(1)), in)) return Value();
     size_t src = std::min(in.size(), static_cast<size_t>(std::max(0, I(2))));
@@ -369,14 +364,14 @@ GMFN(buffer_load_partial) {  // (buffer, filename, src_offset, src_len, dest_off
     return Value();
 }
 GMFN(buffer_save) {
-    if (Buffer* b = buf(I(0))) {
+    if (Buffer* b = named(rt, ARG(0))) {
         std::ofstream f(rt.files->writePath(S(1)), std::ios::binary);
         f.write(reinterpret_cast<const char*>(b->data.data()), static_cast<std::streamsize>(b->data.size()));
     }
     return Value();
 }
 GMFN(buffer_save_ext) {  // buffer_save_ext(buffer, filename, offset, size)
-    if (Buffer* b = buf(I(0))) {
+    if (Buffer* b = named(rt, ARG(0))) {
         long off = I(2), size = I(3);
         clampRange(*b, off, size);
         std::ofstream f(rt.files->writePath(S(1)), std::ios::binary);
@@ -402,7 +397,7 @@ static Value asyncDone(Runner& rt, bool ok) {
     return Value(static_cast<double>(id));
 }
 GMFN(buffer_save_async) {  // (buffer, filename, offset, size)
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     bool ok = false;
     if (b) {
         long off = I(2), size = I(3);
@@ -416,7 +411,7 @@ GMFN(buffer_save_async) {  // (buffer, filename, offset, size)
     return asyncDone(rt, ok);
 }
 GMFN(buffer_load_async) {  // (buffer, filename, offset, size): size -1 reads the whole file
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     std::vector<uint8_t> in;
     bool ok = b && readFile(rt.files->readPath(asyncPath(S(1))), in);
     if (ok) {
@@ -444,7 +439,7 @@ GMFN(buffer_async_group_end) {
 }
 GMFN(buffer_async_group_option) { return Value(); }  // console save-dialog options
 GMFN(buffer_get_address) {  // for native extensions: the buffer's memory
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     return Value::ptr(b && !b->data.empty() ? b->data.data() : nullptr);
 }
 
@@ -457,7 +452,7 @@ GMFN(base64_decode) {
     return Value(std::string(bytes.begin(), bytes.end()));
 }
 GMFN(buffer_base64_encode) {
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value("");
     long off = I(1), size = I(2);
     clampRange(*b, off, size);
@@ -467,10 +462,10 @@ GMFN(buffer_base64_decode) {
     auto b = std::make_unique<Buffer>();
     b->type = BUF_GROW;
     b->data = base64Decode(S(0));
-    return Value(static_cast<double>(addBuffer(std::move(b))));
+    return refV(RefKind::Buffer, addBuffer(std::move(b)));
 }
 GMFN(buffer_base64_decode_ext) {  // (buffer, string, offset)
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value();
     std::vector<uint8_t> in = base64Decode(S(1));
     size_t off = static_cast<size_t>(std::max(0, I(2)));
@@ -482,43 +477,43 @@ GMFN(buffer_base64_decode_ext) {  // (buffer, string, offset)
     return Value();
 }
 GMFN(buffer_crc32) {
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value(0.0);
     long off = I(1), size = I(2);
     clampRange(*b, off, size);
     return Value(static_cast<double>(crc32(b->data.data() + off, static_cast<size_t>(size))));
 }
-static Value bufferHash(Value* args, int argc, bool sha) {
-    Buffer* b = buf(I(0));
+static Value bufferHash(Runner& rt, Value* args, int argc, bool sha) {
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value("");
     long off = I(1), size = I(2);
     clampRange(*b, off, size);
     const uint8_t* p = b->data.data() + off;
     return Value(sha ? sha1Hex(p, static_cast<size_t>(size)) : md5Hex(p, static_cast<size_t>(size)));
 }
-GMFN(buffer_md5) { return bufferHash(args, argc, false); }
-GMFN(buffer_sha1) { return bufferHash(args, argc, true); }
+GMFN(buffer_md5) { return bufferHash(rt, args, argc, false); }
+GMFN(buffer_sha1) { return bufferHash(rt, args, argc, true); }
 GMFN(buffer_compress) {  // (buffer, offset, size) -> new buffer with a zlib stream
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b) return Value(-1.0);
     long off = I(1), size = I(2);
     clampRange(*b, off, size);
     auto out = std::make_unique<Buffer>();
     out->type = BUF_GROW;
-    out->data = zlibStore(b->data.data() + off, static_cast<size_t>(size));
-    return Value(static_cast<double>(addBuffer(std::move(out))));
+    out->data = ZlibWriter::compress(b->data.data() + off, static_cast<size_t>(size));
+    return refV(RefKind::Buffer, addBuffer(std::move(out)));
 }
 GMFN(buffer_decompress) {
-    Buffer* b = buf(I(0));
+    Buffer* b = named(rt, ARG(0));
     if (!b || b->data.empty()) return Value(-1.0);
     int len = 0;
     char* raw = stb::zlibDecode(reinterpret_cast<const char*>(b->data.data()), static_cast<int>(b->data.size()), &len);
-    if (!raw) return Value(-1.0);
+    if (!raw) return refV(RefKind::Buffer, -1);
     auto out = std::make_unique<Buffer>();
     out->type = BUF_GROW;
     out->data.assign(raw, raw + len);
     free(raw);
-    return Value(static_cast<double>(addBuffer(std::move(out))));
+    return refV(RefKind::Buffer, addBuffer(std::move(out)));
 }
 
 void registerBufferBuiltins(Runner& rt) {

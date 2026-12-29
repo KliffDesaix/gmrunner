@@ -2,7 +2,9 @@
 #pragma once
 
 #include <cstdlib>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "Instance.h"
 #include "Runner.h"
@@ -13,6 +15,7 @@ namespace gm {
 void registerAllBuiltins(Runner& rt);
 void registerCoreBuiltins(Runner& rt);
 void registerDsBuiltins(Runner& rt);
+void registerDsSaveBuiltins(Runner& rt);
 void registerInstanceBuiltins(Runner& rt);
 void registerDrawBuiltins(Runner& rt);
 void registerAudioBuiltins(Runner& rt);
@@ -109,6 +112,18 @@ inline uint32_t argC(Value* args, int argc, int i, uint32_t def = 0xFFFFFF) {
 #define C(i) argC(args, argc, i)
 #define ARG(i) argv(args, argc, i)
 
+// A yes or no. Many functions return 1 or 0 in every version (boolV); others a boolean once
+// GameMaker had them, from 2.3 on (yesNo). tests/gmtest shows which.
 inline Value boolV(bool b) { return Value(b ? 1.0 : 0.0); }
+inline Value yesNo(bool b) { return gRealBools ? Value::boolean(b) : boolV(b); }
+
+// GameMaker's order of two values (< 0, 0, > 0), for sorting and searching. Numbers in strings
+// count as numbers ("5" is 5); any other string is "less" than a number, and a number less than it.
+int compareValues(const Value& a, const Value& b);
+// A stable sort for orders that contradict themselves, as compareValues' can: an insertion sort
+// like GameMaker's while the list is short.
+void sortValues(std::vector<Value>& v, const std::function<int(const Value&, const Value&)>& cmp);
+// The elements of an array that an (offset, length) argument pair picks, from argument offsetArg on.
+std::vector<Value> arrayPart(const Value& arr, Value* args, int argc, int offsetArg);
 
 }  // namespace gm

@@ -71,13 +71,60 @@ bool sameValue(const Value& a, const Value& b) {
     return a.type() == b.type();
 }
 
-bool looselyEqual(const Value& a, const Value& b) {  // array_get_index / array_contains
-    if (a.isString() && b.isString()) return a.str() == b.str();
-    if (a.isNumeric() && b.isNumeric()) return std::fabs(a.num() - b.num()) <= 0.00001;
-    return sameValue(a, b);
-}
 
 }  // namespace
+
+int compareValues(const Value& a, const Value& b) {
+    if (a.isString() && b.isString()) {
+        int c = a.str().compare(b.str());
+        return c < 0 ? -1 : c > 0 ? 1 : 0;
+    }
+    if (a.isArray() || b.isArray()) return a.arr() == b.arr() ? 0 : 1;
+    if (a.isObject() || b.isObject()) return a.obj() == b.obj() ? 0 : 1;
+    if (a.isMethod() || b.isMethod()) {
+        const GMMethod *x = a.method(), *y = b.method();
+        return x && y && x->code == y->code && x->builtin == y->builtin ? 0 : 1;
+    }
+    if (a.type() == VT::Ptr || b.type() == VT::Ptr) return a.type() == b.type() && a.rawPtr() == b.rawPtr() ? 0 : 1;
+    if (a.isUndefined() || b.isUndefined()) return a.type() == b.type() ? 0 : -1;
+    if (a.type() == VT::Int64 && b.type() == VT::Int64) return a.rawInt() < b.rawInt() ? -1 : a.rawInt() > b.rawInt() ? 1 : 0;
+    double n[2];
+    for (int i = 0; i < 2; i++) {
+        const Value& v = i ? b : a;
+        n[i] = v.num();
+        if (!v.isString()) continue;
+        const char* s = v.str().c_str();
+        char* end = nullptr;
+        n[i] = std::strtod(s, &end);
+        while (*end == ' ' || *end == '\t') end++;
+        if (end == s || *end || !gStringArgsAsNumbers) return -1;
+    }
+    if (std::isnan(n[0]) || std::isnan(n[1])) return -1;
+    if (std::fabs(n[0] - n[1]) <= gCompareEpsilon) return 0;
+    return n[0] < n[1] ? -1 : 1;
+}
+
+void sortValues(std::vector<Value>& v, const std::function<int(const Value&, const Value&)>& cmp) {
+    if (v.size() > 64) {
+        std::stable_sort(v.begin(), v.end(), [&](const Value& a, const Value& b) { return cmp(a, b) < 0; });
+        return;
+    }
+    for (size_t i = 1; i < v.size(); i++) {
+        Value x = v[i];
+        size_t j = i;
+        for (; j > 0 && cmp(x, v[j - 1]) < 0; j--) v[j] = v[j - 1];
+        v[j] = x;
+    }
+}
+
+std::vector<Value> arrayPart(const Value& arr, Value* args, int argc, int offsetArg) {
+    std::vector<Value> out;
+    auto* r = rowOf(arr);
+    if (!r) return out;
+    Span sp = span(static_cast<int64_t>(r->size()), args, argc, offsetArg);
+    for (int64_t i = sp.offset; sp.loops > 0; i += sp.step, sp.loops--) out.push_back((*r)[i]);
+    return out;
+}
 
 GMFN(array_create_ext) {
     std::vector<Value> out;
@@ -98,41 +145,41 @@ GMFN(array_get_index) {
     if (!r) return Value(-1.0);
     Span sp = span(static_cast<int64_t>(r->size()), args, argc, 2);
     for (int64_t i = sp.offset; sp.loops > 0; i += sp.step, sp.loops--)
-        if (looselyEqual((*r)[i], ARG(1))) return Value(static_cast<double>(i));
+        if (compareValues((*r)[i], ARG(1)) == 0) return Value(static_cast<double>(i));
     return Value(-1.0);
 }
 GMFN(array_contains_ext) {  // (array, values, match_all, offset, length)
     auto* r = rowOf(ARG(0));
     auto* vals = rowOf(ARG(1));
-    if (!r || !vals) return boolV(false);
-    if (vals->empty()) return boolV(true);
+    if (!r || !vals) return yesNo(false);
+    if (vals->empty()) return yesNo(true);
     bool all = B(2);
     Span sp = span(static_cast<int64_t>(r->size()), args, argc, 3);
     size_t matches = 0;
     for (int64_t i = sp.offset; sp.loops > 0; i += sp.step, sp.loops--) {
-        bool m = std::any_of(vals->begin(), vals->end(), [&](const Value& v) { return looselyEqual((*r)[i], v); });
+        bool m = std::any_of(vals->begin(), vals->end(), [&](const Value& v) { return compareValues((*r)[i], v) == 0; });
         if (m) {
             matches++;
-            if (!all) return boolV(true);
+            if (!all) return yesNo(true);
         }
     }
-    return boolV(matches == vals->size());
+    return yesNo(matches == vals->size());
 }
 GMFN(array_any) {
     auto* r = rowOf(ARG(0));
-    if (!r) return boolV(false);
+    if (!r) return yesNo(false);
     Span sp = span(static_cast<int64_t>(r->size()), args, argc, 2);
     for (int64_t i = sp.offset; sp.loops > 0; i += sp.step, sp.loops--)
-        if (call(rt, self, other, ARG(1), {(*r)[i], Value(static_cast<double>(i))}).truthy()) return boolV(true);
-    return boolV(false);
+        if (call(rt, self, other, ARG(1), {(*r)[i], Value(static_cast<double>(i))}).truthy()) return yesNo(true);
+    return yesNo(false);
 }
 GMFN(array_all) {
     auto* r = rowOf(ARG(0));
-    if (!r) return boolV(false);
+    if (!r) return yesNo(false);
     Span sp = span(static_cast<int64_t>(r->size()), args, argc, 2);
     for (int64_t i = sp.offset; sp.loops > 0; i += sp.step, sp.loops--)
-        if (!call(rt, self, other, ARG(1), {(*r)[i], Value(static_cast<double>(i))}).truthy()) return boolV(false);
-    return boolV(true);
+        if (!call(rt, self, other, ARG(1), {(*r)[i], Value(static_cast<double>(i))}).truthy()) return yesNo(false);
+    return yesNo(true);
 }
 GMFN(array_foreach) {
     Value arr = ARG(0);  // keeps the array alive while callbacks run
@@ -152,6 +199,7 @@ GMFN(array_reduce) {  // (array, func, [init], [offset], [length])
     Span sp = span(static_cast<int64_t>(r->size()), args, argc, 3);
     Value acc = argc > 2 ? ARG(2) : Value();
     int64_t i = sp.offset;
+    if (argc < 3 && sp.loops <= 0) rt.vm.error("array_reduce of an empty array without a first value");
     if (acc.isUndefined() && sp.loops > 0) {
         acc = (*r)[i];
         i += sp.step;
@@ -277,6 +325,45 @@ GMFN(array_shuffle_ext) {
         std::swap((*r)[start + i - 1], (*r)[start + std::min(i - 1, static_cast<int64_t>(rt.rng.next() * i))]);
     return Value(static_cast<double>(sp.loops));
 }
+GMFN(array_insert) {  // (array, index, values...); a gap before the index is filled with 0
+    Value arr = ARG(0);
+    auto* r = writableRow(arr);
+    if (!r) return Value();
+    int64_t i = I(1), n = static_cast<int64_t>(r->size());
+    if (i < 0) i = std::max<int64_t>(0, n + i);
+    if (i > n) r->resize(static_cast<size_t>(i), Value(0.0));
+    r->insert(r->begin() + i, args + std::min(2, argc), args + argc);
+    return Value();
+}
+GMFN(array_delete) {  // (array, index, number): a negative number deletes backwards from the index
+    Value arr = ARG(0);
+    auto* r = writableRow(arr);
+    if (!r) return Value();
+    int64_t i = I(1), count = I(2), n = static_cast<int64_t>(r->size());
+    if (count < 0) {
+        i += count + 1;
+        count = -count;
+    }
+    if (i < 0) i = std::max<int64_t>(0, n + i);
+    i = std::min(i, n);
+    r->erase(r->begin() + i, r->begin() + std::min(n, i + count));
+    return Value();
+}
+GMFN(array_copy) {  // (dest, dest index, source, source index, length)
+    Value dest = ARG(0), source = ARG(2);
+    auto* dst = writableRow(dest);
+    auto* src = rowOf(source);
+    if (!dst || !src) return Value();
+    Span sp = span(static_cast<int64_t>(src->size()), args, argc, 3);
+    if (sp.loops <= 0) return Value();
+    std::vector<Value> items;  // the arrays can be the same one
+    for (int64_t i = sp.offset, k = sp.loops; k > 0; i += sp.step, k--) items.push_back((*src)[i]);
+    int64_t at = I(1), n = static_cast<int64_t>(dst->size());
+    if (at < 0) at = std::max<int64_t>(0, n + at);
+    if (at + sp.loops > n) dst->resize(static_cast<size_t>(at + sp.loops), Value(0.0));
+    std::move(items.begin(), items.end(), dst->begin() + at);
+    return Value();
+}
 GMFN(array_shift) {  // removes and returns the first element
     Value arr = ARG(0);
     auto* r = writableRow(arr);
@@ -286,6 +373,7 @@ GMFN(array_shift) {  // removes and returns the first element
     return first;
 }
 GMFN(array_concat) {
+    if (argc < 2) rt.vm.error("array_concat needs at least two arrays");
     std::vector<Value> out;
     for (int i = 0; i < argc; i++)
         if (auto* r = rowOf(args[i])) out.insert(out.end(), r->begin(), r->end());
@@ -342,6 +430,7 @@ GMFN(string_join_ext) {  // (delimiter, array, [offset], [length])
     return Value(out);
 }
 GMFN(string_concat) {
+    if (argc < 1) rt.vm.error("string_concat needs at least one value");
     std::string out;
     for (int i = 0; i < argc; i++) out += args[i].toString();
     return Value(out);
@@ -356,7 +445,7 @@ GMFN(string_concat_ext) {  // (array, [offset], [length])
 }
 GMFN(string_pos_ext) {  // (substr, str, start position) -> 1-based position or 0
     auto sub = utf8Decode(S(0)), s = utf8Decode(S(1));
-    if (sub.empty()) return Value(0.0);
+    if (sub.empty() || I(2) < 0) return Value(0.0);
     size_t from = static_cast<size_t>(std::max(0, I(2) - 1));
     size_t p = from <= s.size() ? s.find(sub, from) : std::u32string::npos;
     return Value(p == std::u32string::npos ? 0.0 : static_cast<double>(p + 1));
@@ -482,7 +571,7 @@ GMFN(string_foreach) {
 }
 
 void registerArrayBuiltins(Runner& rt) {
-    GMREG(string_foreach);
+    GMREG(string_foreach); GMREG(array_insert); GMREG(array_delete); GMREG(array_copy);
     GMREG(array_create_ext); GMREG(array_find_index); GMREG(array_get_index); GMREG(array_contains_ext);
     GMREG(array_any); GMREG(array_all); GMREG(array_foreach); GMREG(array_reduce); GMREG(array_filter);
     GMREG(array_filter_ext); GMREG(array_map); GMREG(array_map_ext); GMREG(array_copy_while); GMREG(array_unique);

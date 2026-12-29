@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -55,13 +56,20 @@ struct DsGrid {
 struct DsStore {
     template <typename T> struct Pool {
         std::vector<std::unique_ptr<T>> items;
+        std::set<int> freed;  // ids to use again, lowest first
         int create() {
+            if (!freed.empty()) {
+                int id = *freed.begin();
+                freed.erase(freed.begin());
+                items[id] = std::make_unique<T>();
+                return id;
+            }
             items.push_back(std::make_unique<T>());
             return static_cast<int>(items.size() - 1);
         }
         T* get(int id) { return id >= 0 && static_cast<size_t>(id) < items.size() ? items[id].get() : nullptr; }
         void destroy(int id) {
-            if (get(id)) items[id].reset();
+            if (get(id)) items[id].reset(), freed.insert(id);
         }
     };
     Pool<std::vector<Value>> lists;
@@ -75,9 +83,27 @@ struct DsStore {
 
 // ---- files
 
+// The keys and values of an ini section, in the order they were added.
+struct IniSection {
+    std::vector<std::pair<std::string, std::string>> items;
+    std::string* find(const std::string& key) {
+        for (auto& [k, v] : items)
+            if (k == key) return &v;
+        return nullptr;
+    }
+    void set(const std::string& key, const std::string& value) {
+        if (std::string* v = find(key)) *v = value;
+        else items.push_back({key, value});
+    }
+    bool erase(const std::string& key) {
+        for (auto it = items.begin(); it != items.end(); ++it)
+            if (it->first == key) return items.erase(it), true;
+        return false;
+    }
+};
 struct IniFile {
     std::string path;
-    std::map<std::string, std::map<std::string, std::string>> sections;
+    std::map<std::string, IniSection> sections;
     std::vector<std::string> sectionOrder;
     bool dirty = false;
 };
@@ -86,6 +112,7 @@ struct TextFile {
     bool write = false;
     std::string path;
     std::vector<std::string> lines;  // read mode
+    std::vector<std::string> ends;   // and the line break after each: "\n", "\r\n", or none after the last
     size_t line = 0, col = 0;
     std::string out;                 // write mode
 };

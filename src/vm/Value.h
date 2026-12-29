@@ -14,7 +14,16 @@
 
 namespace gm {
 
-enum class VT : uint8_t { Real, String, Array, Undefined, Int32, Int64, Bool, Ptr, Object, Method };
+enum class VT : uint8_t { Real, String, Array, Undefined, Int32, Int64, Bool, Ptr, Object, Method, Ref };
+
+// What a VT::Ref refers to. References (handles) are ids with a type, for games made with
+// GameMaker 2024 or newer; in older games ids are plain numbers.
+enum class RefKind : uint8_t {
+    Object, Sprite, Sound, Room, Path, Script, Font, Timeline, Shader, Sequence, AnimCurve, ParticleSystem,
+    Tileset, Instance, DsList, DsMap, DsGrid, DsStack, DsQueue, DsPriority, Buffer,
+    Self,  // `self` or `other` in an instance's code: a struct to typeof(), the instance's id otherwise
+};
+extern const char* const kRefKindNames[];  // as string() writes them
 
 struct GMString;
 struct GMArray;
@@ -34,6 +43,12 @@ public:
     static Value i32(int32_t v) { Value x; x.t_ = VT::Int32; x.u_.i = v; return x; }
     static Value i64(int64_t v) { Value x; x.t_ = VT::Int64; x.u_.i = v; return x; }
     static Value boolean(bool v) { Value x; x.t_ = VT::Bool; x.u_.i = v ? 1 : 0; return x; }
+    static Value ref(RefKind kind, int32_t id) {
+        Value x;
+        x.t_ = VT::Ref;
+        x.u_.i = static_cast<int64_t>((static_cast<uint64_t>(kind) << 32) | static_cast<uint32_t>(id));
+        return x;
+    }
     static Value ptr(void* p) { Value x; x.t_ = VT::Ptr; x.u_.p = p; return x; }
     static Value fromString(GMString* s);  // takes a new reference
     static Value newArray();
@@ -68,13 +83,16 @@ public:
     bool isArray() const { return t_ == VT::Array; }
     bool isUndefined() const { return t_ == VT::Undefined; }
     bool isReal() const { return t_ == VT::Real; }
-    bool isNumeric() const { return t_ == VT::Real || t_ == VT::Int32 || t_ == VT::Int64 || t_ == VT::Bool; }
+    bool isNumeric() const { return t_ == VT::Real || t_ == VT::Int32 || t_ == VT::Int64 || t_ == VT::Bool || t_ == VT::Ref; }
+    bool isRef() const { return t_ == VT::Ref; }
+    RefKind refKind() const { return static_cast<RefKind>(static_cast<uint64_t>(u_.i) >> 32); }
     bool isIntegral() const { return t_ == VT::Int32 || t_ == VT::Int64 || t_ == VT::Bool; }
 
     double num() const {
         switch (t_) {
             case VT::Real: return u_.r;
             case VT::Int32: case VT::Int64: case VT::Bool: return static_cast<double>(u_.i);
+            case VT::Ref: return static_cast<double>(static_cast<int32_t>(u_.i));
             default: return 0.0;
         }
     }
@@ -85,6 +103,7 @@ public:
             case VT::Real: return u_.r > 0.5;
             case VT::Int32: case VT::Int64: case VT::Bool: return u_.i > 0;
             case VT::Ptr: return u_.p != nullptr;
+            case VT::Ref: return static_cast<int32_t>(u_.i) > 0;
             case VT::Object: case VT::Method: return true;
             default: return false;
         }
@@ -172,6 +191,7 @@ struct GMObject {
     int32_t rc = 0;
     Instance* inst = nullptr;
     std::shared_ptr<bool> alive;         // created on demand for weak references to this struct
+    Value staticKeep;                    // static_set: keeps the static struct alive
     std::unique_ptr<GMWeakRef> weakRef;  // set when this struct is a weak reference
     ~GMObject();
 };
@@ -182,6 +202,7 @@ struct GMMethod {
     int32_t code = -1;     // code entry to run, or -1
     int32_t builtin = -1;  // FUNC index of a built-in, or -1
     int32_t script = -1;   // script asset index (for script_get_name / comparisons)
+    bool isMethod = true;  // made by method() or a function literal, not a script's name
     Value self;            // bound struct / instance id; undefined = use the caller's self
     std::shared_ptr<char> bound;  // the bound instance's methodToken (Instance.h)
 };
@@ -191,8 +212,16 @@ constexpr int64_t kArrayRowStride = 32000;
 std::string formatReal(double d);
 
 // How values turn into text in GML (string(), drawing, concatenation). Set by the VM:
-// variable names for struct output, and GMS 2.3+ rules (booleans print as true/false).
+// variable names for struct output, a struct's own toString function (false if it has none), and
+// the name of a script or an asset (empty if there is none).
 extern std::string_view (*gVarNameForString)(int32_t id);
-extern bool gGms2Strings;
+extern bool (*gStructToString)(GMObject* o, std::string& out);
+extern std::string_view (*gRefName)(RefKind kind, int32_t id);
+// GMS 2.3+: functions that answer yes or no return booleans rather than 1 and 0.
+extern bool gRealBools;
+// GameMaker 2024+: ids are references (VT::Ref).
+extern bool gTypedRefs;
+// The id of something created: a reference in GameMaker 2024+, else a plain number.
+inline Value refV(RefKind kind, int32_t id) { return gTypedRefs ? Value::ref(kind, id) : Value(static_cast<double>(id)); }
 
 }  // namespace gm

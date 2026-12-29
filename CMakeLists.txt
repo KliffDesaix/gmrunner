@@ -41,6 +41,7 @@ add_library(gmcore STATIC
   src/runtime/Filters.cpp
   src/runtime/lib/Core.cpp
   src/runtime/lib/Ds.cpp
+  src/runtime/lib/DsSaveLib.cpp
   src/runtime/lib/InstanceLib.cpp
   src/runtime/lib/DrawLib.cpp
   src/runtime/lib/AudioInputLib.cpp

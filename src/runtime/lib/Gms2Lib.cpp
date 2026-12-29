@@ -25,8 +25,12 @@ namespace gm {
 // ---------------------------------------------------------------------------------------------
 // Language support (compiler-emitted helpers, structs, methods)
 
-GMFN(gml_this) { return rt.vm.selfValue(self); }
-GMFN(gml_other) { return rt.vm.selfValue(other); }
+static Value selfRef(Runner& rt, Instance* inst) {
+    Value v = rt.vm.selfValue(inst);
+    return gTypedRefs && v.isNumeric() && v.num() >= 100000 ? Value::ref(RefKind::Self, v.toInt()) : v;
+}
+GMFN(gml_this) { return selfRef(rt, self); }
+GMFN(gml_other) { return selfRef(rt, other); }
 GMFN(gml_global) { return Value(static_cast<double>(INST_GLOBAL)); }
 GMFN(gml_new_array) {
     Value arr = Value::newArray();
@@ -89,11 +93,12 @@ GMFN(method_get_index) {
     copy->rc = 0;
     copy->self = Value();
     copy->bound.reset();
+    copy->isMethod = false;
     return Value::fromMethod(copy);
 }
-GMFN(is_method) { return boolV(ARG(0).isMethod()); }
-GMFN(is_struct) { return boolV(ARG(0).isObject()); }
-GMFN(bool) { return Value::boolean(ARG(0).truthy()); }
+GMFN(is_method) { return yesNo(ARG(0).isMethod() && ARG(0).method()->isMethod); }
+GMFN(is_struct) { return yesNo(ARG(0).isObject()); }
+GMFN(bool) { return Value::boolean(rt.vm.truth(ARG(0))); }
 // 2024 compilers index a call's result through this: f()[i].
 GMFN(gml_array_get) {
     const GMArray* a = ARG(0).arr();
@@ -103,10 +108,10 @@ GMFN(gml_array_get) {
         throw GMLError("array index out of range: " + std::to_string(i));
     return a->rows[0][static_cast<size_t>(i)];
 }
-GMFN(is_callable) { return boolV(ARG(0).isMethod()); }
-GMFN(is_numeric) { return boolV(ARG(0).isNumeric()); }
-GMFN(is_nan) { return boolV(ARG(0).isNumeric() && std::isnan(ARG(0).num())); }
-GMFN(is_infinity) { return boolV(ARG(0).isNumeric() && std::isinf(ARG(0).num())); }
+GMFN(is_callable) { return yesNo(ARG(0).isMethod()); }
+GMFN(is_numeric) { return yesNo(ARG(0).isNumeric() && !ARG(0).isRef()); }
+GMFN(is_nan) { return yesNo(ARG(0).isNumeric() && std::isnan(ARG(0).num())); }
+GMFN(is_infinity) { return yesNo(ARG(0).isNumeric() && std::isinf(ARG(0).num())); }
 GMFN(typeof) {
     switch (ARG(0).type()) {
         case VT::Real: return Value("number");
@@ -118,7 +123,8 @@ GMFN(typeof) {
         case VT::Bool: return Value("bool");
         case VT::Ptr: return Value("ptr");
         case VT::Object: return Value("struct");
-        case VT::Method: return Value("method");
+        case VT::Method: return Value(gTypedRefs && !ARG(0).method()->isMethod ? "ref" : "method");
+        case VT::Ref: return Value(ARG(0).refKind() == RefKind::Self ? "struct" : "ref");
     }
     return Value("unknown");
 }
@@ -127,31 +133,19 @@ GMFN(script_execute) {
     return rt.vm.callValue(args[0], self, other, argc - 1, args + 1);
 }
 GMFN(script_execute_ext) {
-    GMArray* a = ARG(1).arr();
-    std::vector<Value> list;
-    if (a && !a->rows.empty()) list = a->rows[0];
+    std::vector<Value> list = arrayPart(ARG(1), args, argc, 2);  // (script, args array, [offset], [count])
     return rt.vm.callValue(ARG(0), self, other, static_cast<int>(list.size()), list.data());
 }
 
 GMFN(method_call) {  // (method, args array, [offset], [count])
-    std::vector<Value> list;
-    if (GMArray* a = ARG(1).arr())
-        if (!a->rows.empty()) {
-            auto& r = a->rows[0];
-            int n = static_cast<int>(r.size());
-            int off = argc > 2 ? I(2) : 0;
-            if (off < 0) off = std::max(0, n + off);
-            off = std::min(off, n);
-            int count = argc > 3 ? std::max(0, std::min(I(3), n - off)) : n - off;
-            list.assign(r.begin() + off, r.begin() + off + count);
-        }
+    std::vector<Value> list = arrayPart(ARG(1), args, argc, 2);
     return rt.vm.callValue(ARG(0), self, other, static_cast<int>(list.size()), list.data());
 }
 
 // variable_clone(value, [depth]): deep copy of arrays and structs (as YoYo's runner: shared
 // references stay shared, methods bound to a cloned struct are bound to its clone).
 static Value cloneValue(Runner& rt, const Value& v, int depth, std::unordered_map<const void*, Value>& seen) {
-    if (depth <= 0) return v;
+    if (depth < 0) return v;
     if (GMArray* a = v.arr()) {
         if (auto it = seen.find(a); it != seen.end()) return it->second;
         Value out = Value::newArray();
@@ -248,23 +242,24 @@ static std::string functionName(Runner& rt, int32_t code) {
     size_t at = n.find('@');
     return at == std::string::npos ? n : n.substr(0, at);
 }
-// instanceof(struct): the name of the constructor that made it, "Object" for a struct literal.
+// instanceof(struct): the name of the constructor that made it, "struct" for a struct literal.
 GMFN(instanceof) {
     GMObject* o = ARG(0).obj();
     if (!o) return Value();
-    if (!o->inst->staticParent) return Value("Object");
+    const char* plain = rt.dw.gen.gms23 ? "struct" : "Object";
+    if (!o->inst->staticParent) return Value(plain);
     int32_t code = rt.vm.staticOwner(o->inst->staticParent);
-    return code >= 0 ? Value(functionName(rt, code)) : Value("Object");
+    return code >= 0 ? Value(functionName(rt, code)) : Value(plain);
 }
 // is_instanceof(struct, constructor): made by it or by a constructor that inherits from it.
 GMFN(is_instanceof) {
     GMObject* o = ARG(0).obj();
     int32_t want = rt.vm.codeOf(ARG(1));
-    if (!o || want < 0) return boolV(false);
+    if (!o || want < 0) return yesNo(false);
     Instance* target = rt.vm.staticScope(want);
     for (Instance* s = o->inst->staticParent; s; s = s->staticParent)
-        if (s == target) return boolV(true);
-    return boolV(false);
+        if (s == target) return yesNo(true);
+    return yesNo(false);
 }
 // static_get(struct or function): its static struct; static_set(struct, static struct).
 GMFN(static_get) {
@@ -280,7 +275,10 @@ GMFN(static_get) {
 GMFN(static_set) {
     GMObject* o = ARG(0).obj();
     GMObject* st = ARG(1).obj();
-    if (o) o->inst->staticParent = st ? st->inst : nullptr;
+    if (o) {
+        o->inst->staticParent = st ? st->inst : nullptr;
+        o->staticKeep = ARG(1);
+    }
     return Value();
 }
 
@@ -296,7 +294,7 @@ GMFN(struct_set_from_hash) {
 }
 GMFN(struct_exists_from_hash) {
     Instance* i = structOrInstance(rt, self, other, ARG(0));
-    return boolV(i && rt.vm.memberExists(i, I(1)));
+    return yesNo(i && rt.vm.memberExists(i, I(1)));
 }
 GMFN(struct_remove_from_hash) {
     if (Instance* i = structOrInstance(rt, self, other, ARG(0)))
@@ -305,7 +303,7 @@ GMFN(struct_remove_from_hash) {
 }
 GMFN(variable_struct_exists) {
     Instance* i = structOrInstance(rt, self, other, ARG(0));
-    return boolV(i && rt.vm.memberExists(i, rt.vm.varIdForName(S(1))));
+    return yesNo(i && rt.vm.memberExists(i, rt.vm.varIdForName(S(1))));
 }
 GMFN(variable_struct_remove) {
     if (Instance* i = structOrInstance(rt, self, other, ARG(0)))
@@ -341,7 +339,9 @@ GMFN(array_length) { auto* r = row(ARG(0)); return Value(r ? static_cast<double>
 GMFN(array_get) {
     auto* r = row(ARG(0));
     int i = I(1);
-    return r && i >= 0 && static_cast<size_t>(i) < r->size() ? (*r)[i] : Value();
+    if (r && i >= 0 && static_cast<size_t>(i) < r->size()) return (*r)[i];
+    rt.vm.error("array_get: index " + std::to_string(i) + " out of range");
+    return Value();
 }
 GMFN(array_set) {
     auto* r = row(ARG(0));
@@ -368,78 +368,48 @@ GMFN(array_pop) {
     r->pop_back();
     return v;
 }
-GMFN(array_insert) {
-    auto* r = row(ARG(0));
-    int i = I(1);
-    if (r && i >= 0) {
-        if (static_cast<size_t>(i) > r->size()) r->resize(i, Value(0.0));
-        r->insert(r->begin() + i, args + 2, args + std::max(2, argc));
-    }
-    return Value();
-}
-GMFN(array_delete) {
-    auto* r = row(ARG(0));
-    int i = I(1), n = I(2);
-    if (r && i >= 0 && static_cast<size_t>(i) < r->size()) r->erase(r->begin() + i, r->begin() + std::min<size_t>(r->size(), i + n));
-    return Value();
-}
 GMFN(array_resize) {
     if (auto* r = row(ARG(0))) r->resize(std::max(0, I(1)), Value(0.0));
     return Value();
 }
-GMFN(array_copy) {
-    auto* dst = row(ARG(0));
-    auto* src = row(ARG(2));
-    if (!dst || !src) return Value();
-    int di = I(1), si = I(3), n = I(4);
-    for (int k = 0; k < n && si + k < static_cast<int>(src->size()); k++) {
-        if (di + k >= static_cast<int>(dst->size())) dst->resize(di + k + 1, Value(0.0));
-        (*dst)[di + k] = (*src)[si + k];
-    }
-    return Value();
-}
 static bool valuesEqual(const Value& a, const Value& b) {
-    if (a.isString() || b.isString()) return a.isString() && b.isString() && a.str() == b.str();
-    if (a.isArray() && b.isArray()) {
-        auto *x = row(a), *y = row(b);
-        if (x->size() != y->size()) return false;
-        for (size_t i = 0; i < x->size(); i++)
-            if (!valuesEqual((*x)[i], (*y)[i])) return false;
-        return true;
-    }
-    if (a.isNumeric() && b.isNumeric()) return std::fabs(a.num() - b.num()) <= 0.00001;
-    return a.type() == b.type() && a.rawInt() == b.rawInt();
+    if (!a.isArray() || !b.isArray()) return compareValues(a, b) == 0;
+    auto *x = row(a), *y = row(b);
+    if (x->size() != y->size()) return false;
+    for (size_t i = 0; i < x->size(); i++)
+        if (!valuesEqual((*x)[i], (*y)[i])) return false;
+    return true;
 }
 GMFN(array_equals) {
     auto *x = row(ARG(0)), *y = row(ARG(1));
-    if (!x || !y) return boolV(false);
-    if (x->size() != y->size()) return boolV(false);
+    if (!x || !y) return yesNo(false);
+    if (x->size() != y->size()) return yesNo(false);
     for (size_t i = 0; i < x->size(); i++)
-        if (!valuesEqual((*x)[i], (*y)[i])) return boolV(false);
-    return boolV(true);
+        if (!valuesEqual((*x)[i], (*y)[i])) return yesNo(false);
+    return yesNo(true);
 }
-GMFN(array_contains) {
-    if (auto* r = row(ARG(0)))
-        for (auto& v : *r)
-            if (valuesEqual(v, ARG(1))) return boolV(true);
-    return boolV(false);
+GMFN(array_contains) {  // (array, value, [offset], [length])
+    for (auto& v : arrayPart(ARG(0), args, argc, 2))
+        if (valuesEqual(v, ARG(1))) return yesNo(true);
+    return yesNo(false);
 }
-GMFN(array_sort) {
+GMFN(array_sort) {  // (array, ascending or function)
     auto* r = row(ARG(0));
     if (!r) return Value();
-    if (ARG(1).isMethod()) {
-        Value fn = ARG(1);
-        std::stable_sort(r->begin(), r->end(), [&](const Value& a, const Value& b) {
+    Value keep = ARG(0), fn = ARG(1);
+    std::vector<Value> sorted = *r;
+    if (fn.isMethod()) {
+        sortValues(sorted, [&](const Value& a, const Value& b) {
             Value pair[2] = {a, b};
-            return rt.vm.callValue(fn, self, other, 2, pair).num() < 0;
+            // The result counts as a whole number: 0.5 is 0, "the same".
+            double c = std::trunc(rt.vm.callValue(fn, self, other, 2, pair).num());
+            return c < 0 ? -1 : c > 0 ? 1 : 0;
         });
     } else {
         bool asc = argc < 2 || B(1);
-        std::stable_sort(r->begin(), r->end(), [&](const Value& a, const Value& b) {
-            if (a.isString() && b.isString()) return asc ? a.str() < b.str() : a.str() > b.str();
-            return asc ? a.num() < b.num() : a.num() > b.num();
-        });
+        sortValues(sorted, [&](const Value& a, const Value& b) { return asc ? compareValues(a, b) : compareValues(b, a); });
     }
+    if (auto* now = row(keep)) *now = std::move(sorted);
     return Value();
 }
 GMFN(array_first) { auto* r = row(ARG(0)); return r && !r->empty() ? r->front() : Value(); }
@@ -474,7 +444,7 @@ GMFN(instance_create_depth) {
     if (!inst) return Value(-4.0);
     inst->depth = D(2);
     createWithVars(rt, inst, self, ARG(4));
-    return Value(static_cast<double>(inst->id));
+    return refV(RefKind::Instance, inst->id);
 }
 GMFN(instance_create_layer) {
     Instance* inst = rt.createInstance(D(0), D(1), I(3), -1, false);
@@ -485,7 +455,7 @@ GMFN(instance_create_layer) {
         rt.vm.warnOnce("layer:" + ARG(2).toString(), "instance_create_layer: no layer " + ARG(2).toString());
     }
     createWithVars(rt, inst, self, ARG(4));
-    return Value(static_cast<double>(inst->id));
+    return refV(RefKind::Instance, inst->id);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -706,6 +676,10 @@ GMFN(asset_get_index) {
     if ((i = find(rt.dw.backgrounds)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.paths)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.scripts)) >= 0) return Value(static_cast<double>(i));
+    // GMS 2.3+: functions, whose names in the data have a prefix.
+    n = "gml_Script_" + n;
+    if ((i = find(rt.dw.scripts)) >= 0) return Value(static_cast<double>(i));
+    n.erase(0, 11);
     if ((i = find(rt.dw.fonts)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.timelines)) >= 0) return Value(static_cast<double>(i));
     if ((i = find(rt.dw.shaders)) >= 0) return Value(static_cast<double>(i));
@@ -847,17 +821,18 @@ GMFN(instance_place_list) {
 GMFN(ds_exists) {
     int id = I(0);
     switch (I(1)) {
-        case 1: return boolV(rt.ds->maps.get(id) != nullptr);
-        case 2: return boolV(rt.ds->lists.get(id) != nullptr);
-        case 3: return boolV(rt.ds->stacks.get(id) != nullptr);
-        case 4: return boolV(rt.ds->queues.get(id) != nullptr);
-        case 5: return boolV(rt.ds->grids.get(id) != nullptr);
-        case 6: return boolV(rt.ds->priorities.get(id) != nullptr);
+        case 1: return yesNo(rt.ds->maps.get(id) != nullptr);
+        case 2: return yesNo(rt.ds->lists.get(id) != nullptr);
+        case 3: return yesNo(rt.ds->stacks.get(id) != nullptr);
+        case 4: return yesNo(rt.ds->queues.get(id) != nullptr);
+        case 5: return yesNo(rt.ds->grids.get(id) != nullptr);
+        case 6: return yesNo(rt.ds->priorities.get(id) != nullptr);
     }
-    return boolV(false);
+    return yesNo(false);
 }
 static Value* gridCell(Runner& rt, int g, int x, int y) {
     DsGrid* grid = rt.ds->grids.get(g);
+    if (!grid) rt.vm.error("ds_grid " + std::to_string(g) + " does not exist");
     if (!grid || x < 0 || y < 0 || x >= grid->w || y >= grid->h) return nullptr;
     return &grid->cells[static_cast<size_t>(y) * grid->w + x];
 }
@@ -873,129 +848,6 @@ GMFN(ds_grid_set_region) {
         for (int x = std::min(I(1), I(3)); x <= std::max(I(1), I(3)); x++)
             if (Value* c = gridCell(rt, I(0), x, y)) *c = ARG(5);
     return Value();
-}
-
-// Serialised form: a printable string the runner reads back ("GMR" + typed values).
-static void writeValue(std::string& out, const Value& v) {
-    if (v.isString()) {
-        out += "s" + std::to_string(v.str().size()) + ":" + v.str();
-    } else if (v.isUndefined()) {
-        out += "u;";
-    } else {
-        char buf[40];
-        snprintf(buf, sizeof buf, "r%.17g;", v.num());
-        out += buf;
-    }
-}
-static bool readValue(const std::string& in, size_t& p, Value& v) {
-    if (p >= in.size()) return false;
-    char t = in[p++];
-    if (t == 'u') {
-        p++;
-        v = Value();
-        return true;
-    }
-    if (t == 'r') {
-        size_t e = in.find(';', p);
-        if (e == std::string::npos) return false;
-        v = Value(std::strtod(in.substr(p, e - p).c_str(), nullptr));
-        p = e + 1;
-        return true;
-    }
-    if (t == 's') {
-        size_t c = in.find(':', p);
-        if (c == std::string::npos) return false;
-        size_t n = std::strtoul(in.substr(p, c - p).c_str(), nullptr, 10);
-        v = Value(in.substr(c + 1, n));
-        p = c + 1 + n;
-        return true;
-    }
-    return false;
-}
-GMFN(ds_list_write) {
-    std::string out = "GMRL";
-    if (auto* l = rt.ds->lists.get(I(0))) {
-        out += std::to_string(l->size()) + ";";
-        for (auto& v : *l) writeValue(out, v);
-    }
-    return Value(out);
-}
-GMFN(ds_list_read) {
-    auto* l = rt.ds->lists.get(I(0));
-    std::string in = S(1);
-    if (!l || in.compare(0, 4, "GMRL") != 0) return Value();
-    l->clear();
-    size_t p = in.find(';', 4);
-    size_t n = std::strtoul(in.substr(4, p - 4).c_str(), nullptr, 10);
-    p++;
-    for (size_t i = 0; i < n; i++) {
-        Value v;
-        if (!readValue(in, p, v)) break;
-        l->push_back(v);
-    }
-    return Value();
-}
-GMFN(ds_grid_write) {
-    std::string out = "GMRG";
-    if (DsGrid* g = rt.ds->grids.get(I(0))) {
-        out += std::to_string(g->w) + "," + std::to_string(g->h) + ";";
-        for (auto& v : g->cells) writeValue(out, v);
-    }
-    return Value(out);
-}
-GMFN(ds_grid_read) {
-    DsGrid* g = rt.ds->grids.get(I(0));
-    std::string in = S(1);
-    if (!g || in.compare(0, 4, "GMRG") != 0) return Value();
-    size_t c = in.find(',', 4), p = in.find(';', 4);
-    g->w = std::atoi(in.substr(4, c - 4).c_str());
-    g->h = std::atoi(in.substr(c + 1, p - c - 1).c_str());
-    g->cells.assign(static_cast<size_t>(g->w) * g->h, Value(0.0));
-    p++;
-    for (auto& cell : g->cells)
-        if (!readValue(in, p, cell)) break;
-    return Value();
-}
-static std::string mapToString(DsMap* m) {
-    std::string out = "GMRM" + std::to_string(m->order.size()) + ";";
-    for (auto& k : m->order) {
-        writeValue(out, k.toValue());
-        writeValue(out, m->values[k]);
-    }
-    return out;
-}
-static void mapFromString(DsMap* m, const std::string& in) {
-    if (in.compare(0, 4, "GMRM") != 0) return;
-    m->values.clear();
-    m->order.clear();
-    size_t p = in.find(';', 4);
-    size_t n = std::strtoul(in.substr(4, p - 4).c_str(), nullptr, 10);
-    p++;
-    for (size_t i = 0; i < n; i++) {
-        Value k, v;
-        if (!readValue(in, p, k) || !readValue(in, p, v)) break;
-        ValueKey key = ValueKey::of(k);
-        if (!m->values.count(key)) m->order.push_back(key);
-        m->values[key] = v;
-    }
-}
-GMFN(ds_map_write) { DsMap* m = rt.ds->maps.get(I(0)); return Value(m ? mapToString(m) : std::string()); }
-GMFN(ds_map_read) { if (DsMap* m = rt.ds->maps.get(I(0))) mapFromString(m, S(1)); return Value(); }
-GMFN(ds_map_secure_save) {
-    DsMap* m = rt.ds->maps.get(I(0));
-    if (!m) return Value();
-    std::ofstream f(rt.files->writePath(S(1)), std::ios::binary);
-    f << mapToString(m);
-    return Value();
-}
-GMFN(ds_map_secure_load) {
-    std::ifstream f(rt.files->readPath(S(0)), std::ios::binary);
-    if (!f) return Value(-1.0);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    int id = rt.ds->maps.create();
-    mapFromString(rt.ds->maps.get(id), ss.str());
-    return Value(static_cast<double>(id));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1080,12 +932,12 @@ GMFN(path_shift) {
 GMFN(path_mirror) { editPath(rt, I(0), [&](Path& p) { pathAbout(p, [](float& x, float&) { x = -x; }); }); return Value(); }
 GMFN(path_flip) { editPath(rt, I(0), [&](Path& p) { pathAbout(p, [](float&, float& y) { y = -y; }); }); return Value(); }
 GMFN(path_rotate) {
-    double th = D(1) * M_PI / 180, c = std::cos(th), sn = std::sin(th);
+    float th = static_cast<float>(D(1) * M_PI / 180), c = std::cos(th), sn = std::sin(th);
     editPath(rt, I(0), [&](Path& p) {
         pathAbout(p, [&](float& x, float& y) {
-            double xx = x, yy = y;
-            x = static_cast<float>(xx * c + yy * sn);
-            y = static_cast<float>(yy * c - xx * sn);
+            float xx = x, yy = y;
+            x = xx * c + yy * sn;
+            y = yy * c - xx * sn;
         });
     });
     return Value();
@@ -1156,7 +1008,7 @@ GMFN(path_get_closed) { const Path* p = rt.pathAt(I(0)); return boolV(p && p->cl
 GMFN(path_get_point_speed) {
     const Path* p = rt.pathAt(I(0));
     int n = I(1);
-    return Value(p && n >= 0 && static_cast<size_t>(n) < p->points.size() ? p->points[n].speed : 0.0);
+    return Value(p && n >= 0 && static_cast<size_t>(n) < p->points.size() ? p->points[n].speed : p ? 1.0 : 0.0);
 }
 GMFN(path_get_speed) {
     double x = 0, y = 0, sp = 0;
@@ -1497,33 +1349,23 @@ GMFN(file_copy) {
     out << in.rdbuf();
     return Value();
 }
-GMFN(string_trim) {
-    std::string s = S(0);
-    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return Value(a == std::string::npos ? std::string() : s.substr(a, b - a + 1));
+GMFN(string_trim) {  // (string, [substrings])
+    static const BuiltinFn start = rt.vm.findBuiltin("string_trim_start"), end = rt.vm.findBuiltin("string_trim_end");
+    std::vector<Value> left(args, args + argc);
+    left[0] = start(rt, self, other, argc, args);
+    return end(rt, self, other, argc, left.data());
 }
-GMFN(string_starts_with) { std::string s = S(0), p = S(1); return boolV(s.compare(0, p.size(), p) == 0); }
+GMFN(string_starts_with) { std::string s = S(0), p = S(1); return yesNo(s.compare(0, p.size(), p) == 0); }
 GMFN(string_ends_with) {
     std::string s = S(0), p = S(1);
-    return boolV(s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0);
+    return yesNo(s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0);
 }
-GMFN(string_split) {
-    std::string s = S(0), d = S(1);
-    Value arr = Value::newArray();
-    GMArray* a = arr.writableArray();
-    a->rows.resize(1);
-    if (d.empty()) {
-        a->rows[0].push_back(Value(s));
-        return arr;
-    }
-    size_t p = 0;
-    for (;;) {
-        size_t q = s.find(d, p);
-        a->rows[0].push_back(Value(s.substr(p, q == std::string::npos ? std::string::npos : q - p)));
-        if (q == std::string::npos) break;
-        p = q + d.size();
-    }
-    return arr;
+GMFN(string_split) {  // (string, delimiter, [remove empty], [most splits]): string_split_ext with one delimiter
+    static const BuiltinFn split = rt.vm.findBuiltin("string_split_ext");
+    std::vector<Value> with(args, args + argc);
+    with[1] = Value::newArray();
+    with[1].writableArray()->rows = {{ARG(1)}};
+    return split(rt, self, other, argc, with.data());
 }
 GMFN(false_fn) { return boolV(false); }
 
@@ -1555,8 +1397,8 @@ void registerGms2Builtins(Runner& rt) {
     GMALIAS(struct_get, variable_struct_get); GMALIAS(struct_set, variable_struct_set);
     GMALIAS(struct_exists, variable_struct_exists); GMALIAS(struct_remove, variable_struct_remove);
     GMALIAS(struct_get_names, variable_struct_get_names); GMALIAS(struct_names_count, variable_struct_names_count);
-    GMREG(array_length); GMREG(array_get); GMREG(array_set); GMREG(array_push); GMREG(array_pop); GMREG(array_insert);
-    GMREG(array_delete); GMREG(array_resize); GMREG(array_copy); GMREG(array_equals); GMREG(array_contains);
+    GMREG(array_length); GMREG(array_get); GMREG(array_set); GMREG(array_push); GMREG(array_pop);
+    GMREG(array_resize); GMREG(array_equals); GMREG(array_contains);
     GMREG(array_sort); GMREG(array_first); GMREG(array_last);
     GMREG(instance_create_depth); GMREG(instance_create_layer);
     GMREG(gpu_set_fog); GMREG(gpu_set_blendmode); GMREG(gpu_set_blendmode_ext); GMREG(gpu_set_blendenable);
@@ -1582,9 +1424,9 @@ void registerGms2Builtins(Runner& rt) {
     GMREG(collision_circle_list); GMREG(collision_rectangle_list); GMREG(collision_point_list);
     GMREG(instance_place_list); GMREG(collision_line_list); GMREG(collision_ellipse_list);
     GMREG(instance_position_list); GMALIAS(variable_instance_get_names, variable_struct_get_names);
-    GMREG(ds_exists); GMREG(ds_grid_add); GMREG(ds_grid_set_region); GMREG(ds_list_write);
-    GMREG(ds_list_read); GMREG(ds_grid_write); GMREG(ds_grid_read); GMREG(ds_map_write); GMREG(ds_map_read);
-    GMREG(ds_map_secure_save); GMREG(ds_map_secure_load);
+    GMREG(ds_exists); GMREG(ds_grid_add); GMREG(ds_grid_set_region);
+   
+   
 
     GMREG(path_add); GMREG(path_delete); GMREG(path_add_point); GMREG(path_clear_points); GMREG(path_set_closed);
     GMREG(path_set_kind); GMREG(path_get_number); GMREG(path_get_point_x); GMREG(path_get_point_y);

@@ -192,8 +192,9 @@ struct JsonBuilder {
             r.p++;
             return Value(r.str());
         }
-        if (r.word("true")) return Value::boolean(true);
-        if (r.word("false")) return Value::boolean(false);
+        // Structs keep booleans, ds_maps and ds_lists hold 1 and 0.
+        if (r.word("true")) return ds ? Value(1.0) : Value::boolean(true);
+        if (r.word("false")) return ds ? Value(0.0) : Value::boolean(false);
         if (r.word("null")) return Value();
         return Value(r.number());
     }
@@ -262,7 +263,7 @@ struct JsonWriter {
         if (v.isString()) escape(out, v.str());
         else if (v.type() == VT::Bool) out += v.truthy() ? "true" : "false";
         else if (v.isUndefined()) out += "null";
-        else if (v.type() == VT::Int64) out += std::to_string(v.toInt64());
+        else if (v.type() == VT::Int64 || v.type() == VT::Int32) out += std::to_string(v.toInt64());
         else if (v.isNumeric()) number(out, v.num(), pointZero);
         else if (GMArray* a = v.arr()) {
             out += '[';
@@ -375,9 +376,11 @@ GMFN(json_decode) {
     Value v = b.parse(r, &mark);
     if (!r.ok) {
         if (mark == DS_MARK_MAP) dsDestroyMap(rt, v.toInt());
-        return Value(-1.0);
+        if (!gTypedRefs) return Value(-1.0);
+        v = Value(text);  // GameMaker 2024+ returns a map all the same
+        mark = DS_MARK_NONE;
     }
-    if (mark == DS_MARK_MAP) return v;
+    if (mark == DS_MARK_MAP) return refV(RefKind::DsMap, v.toInt());
     // A top-level array or value is wrapped in a map under "default", as GameMaker does.
     int id = rt.ds->maps.create();
     DsMap* m = rt.ds->maps.get(id);
@@ -385,7 +388,7 @@ GMFN(json_decode) {
     m->order.push_back(k);
     m->values[k] = v;
     if (mark) m->marks[k] = mark;
-    return Value(static_cast<double>(id));
+    return refV(RefKind::DsMap, id);
 }
 GMFN(json_encode) {
     JsonWriter w{rt, false};

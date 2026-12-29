@@ -107,11 +107,15 @@ public:
     Value bindMethod(const Value& self, const Value& fn, Instance* caller);
     Value callValue(const Value& fn, Instance* self, Instance* other, int argc, Value* args);
     Value selfValue(Instance* self) const;            // struct, instance id or global
+    // A value as a condition; text that is neither a number nor "true" or "false" is an error.
+    bool truth(const Value& v);
     Instance* targetOf(const Value& v, Instance* self, Instance* other);
     Value newStruct(Instance* creator);
     Instance* staticScope(int32_t code);  // the static scope of a function (by code entry)
     int32_t staticOwner(const Instance* scope) const;  // the code entry whose static scope this is, or -1
     int32_t currentCode() const { return frames_.empty() ? -1 : frames_.back()->codeIndex; }
+    // An asset in code as a value: a reference or its index.
+    static Value assetRef(int assetType, int32_t index);
     int32_t codeOf(const Value& fn);      // code entry of a function value or script index, or -1
 
     // Variable access by name (variable_instance_get etc.) and by id.
@@ -129,6 +133,9 @@ public:
     std::string_view varName(int32_t id) const;
     std::vector<std::string> unknownFunctions() const;
     void warnOnce(const std::string& key, const std::string& msg);
+    // A mistake GameMaker stops the game for: an exception where the game's code can catch it.
+    // Elsewhere a warning, and the caller goes on with a harmless result.
+    void error(const std::string& msg);
 
     // Optional guard against runaway loops (--smoke): at most loopLimit backward jumps per
     // game step, then the running event is aborted with an error.
@@ -145,6 +152,10 @@ public:
     void finishFinally();  // an exception that went to the finally block (no catch) goes on from here
 
 private:
+    bool structToString(GMObject* o, std::string& out);
+    std::string_view refName(RefKind kind, int32_t id) const;
+    int32_t toStringId_ = -1;
+    int inToString_ = 0;
     struct Frame {
         const CompiledCode* code;
         int32_t codeIndex;

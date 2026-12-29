@@ -25,6 +25,12 @@ if [ "${1:-}" = "--take-reference" ]; then
     got="$(ls -t "$HOME"/Library/Application\ Support/com.yoyogames.macyoyorunner/gmtest_results.txt \
               "$HOME"/Library/Application\ Support/*/gmtest_results.txt 2>/dev/null | head -1)"
     [ -n "$got" ] || { echo "no gmtest_results.txt from GameMaker found; run the project in the IDE first" >&2; exit 1; }
+    # Results are written one by one: an unfinished run, or one of older tests, isn't a reference.
+    tail -1 "$got" | grep -aq '^finished = 1' || {
+        echo "GameMaker's run stopped early or is of older tests; its last line:" >&2
+        tail -1 "$got" >&2
+        exit 1
+    }
     cp "$got" "$ref"
     echo "reference: $got -> $ref ($(wc -l < "$ref" | tr -d ' ') results)"
     exit 0
@@ -50,7 +56,8 @@ else
     display=--hidden
 fi
 
-"$runner" "$game" $display --fast --frames 120 --mute --save-dir "$work/save" \
+# (perl's alarm ends a run that never finishes: macOS has no timeout command)
+perl -e 'alarm 60; exec @ARGV' "$runner" "$game" $display --fast --frames 120 --mute --save-dir "$work/save" \
     > "$work/gmrunner.log" 2>&1 || true
 results="$work/save/gmtest_results.txt"
 [ -f "$results" ] || { echo "gmRunner wrote no results; see $work/gmrunner.log" >&2; exit 1; }
@@ -58,9 +65,15 @@ if [ ! -f "$ref" ]; then
     echo "$(wc -l < "$results" | tr -d ' ') results in $results; no reference yet (tools/gmtest.sh --take-reference)"
     exit 0
 fi
-# The runtime line differs by design; everything else must match.
-if diff <(grep -v '^runtime = ' "$ref") <(grep -v '^runtime = ' "$results") > "$work/diff.txt" 2>/dev/null; then
-    echo "gmtest: all $(grep -vc '^runtime = ' "$ref") results match GameMaker"
+# The runtime line differs by design, and so do the results listed in known.txt; everything else must match.
+known="$root/tests/gmtest/known.txt"
+compared() {
+    awk 'NR == FNR { if ($0 !~ /^#/ && split($0, p, ":") > 1) skip[p[1]] = 1; next }
+         { name = $0; sub(/ = .*/, "", name) } name != "runtime" && !(name in skip)' "$known" "$1"
+}
+if diff -a <(compared "$ref") <(compared "$results") > "$work/diff.txt" 2>/dev/null; then
+    echo "gmtest: all $(compared "$ref" | wc -l | tr -d ' ') results match GameMaker" \
+         "($(grep -vc '^#' "$known") known differences: tests/gmtest/known.txt)"
 else
     echo "gmtest: differences from GameMaker (< GameMaker, > gmRunner):"
     cat "$work/diff.txt"
