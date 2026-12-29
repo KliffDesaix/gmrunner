@@ -76,7 +76,10 @@ void VM::init() {
         FuncInfo fi;
         fi.name = f.name;
         auto sc = scriptByName_.find(std::string(f.name));
-        if (sc != scriptByName_.end()) {
+        std::string plain(f.name.substr(f.name.rfind("gml_Script_", 0) == 0 ? 11 : 0));
+        if (BuiltinFn own = rt_.builtinsFirst ? findBuiltin(plain) : nullptr) {
+            fi.fn = own;
+        } else if (sc != scriptByName_.end()) {
             fi.code = sc->second;
             fi.script = scriptIndexByName_[std::string(f.name)];
         } else if (int32_t ci = dw.codeIndex(f.name); ci >= 0) {

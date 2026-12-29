@@ -30,7 +30,7 @@ its own VM and runtime. You supply the game files you own.
 | Input | keyboard (with `keyboard_set_map`), gamepads, mouse, touch (`device_mouse_*` 0-4); on Switch a stick-driven pointer for mouse games; controller and on-screen buttons mapped per game to keys and gamepad buttons (chosen from the game's code, changed in an in-game menu) |
 | Extensions | native (DLL) functions return 0 or ""; FMODGMS (FMOD) is emulated on the runner's audio |
 | Files | ini, text and binary files, per-game save directory |
-| Built-ins | ~2200 GML functions (incl. aliases and platform stubs) and ~200 built-in variables |
+| Built-ins | ~2500 GML functions (incl. aliases and platform stubs) and ~200 built-in variables; with those only GameMaker: Studio 1 had: `d3d_*` (3D mode, models, transformations), `background_*` as images, `sound_*`, `joystick_*` and the drag-and-drop actions |
 | Switch | `switch/Makefile` builds `gmrunner.nro` (SDL2 + GLES2); same GLES path verified on Mesa, not yet run on hardware. See [docs/SWITCH.md](docs/SWITCH.md) |
 | Android, iOS | `android/` (Gradle) and `tools/ios/build.sh` (Xcode): a game list in each platform's own design (Material 3 Expressive, SwiftUI with Liquid Glass), on-screen controls, games copied into the app's folder. See [docs/MOBILE.md](docs/MOBILE.md) |
 | Linux handhelds | `tools/portmaster/build.sh` builds an arm64 PortMaster runner (SDL2 + GLES2, fullscreen); `tools/portmaster/make-port.sh` makes a port per game. See [docs/PORTMASTER.md](docs/PORTMASTER.md) |

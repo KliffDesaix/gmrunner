@@ -4,7 +4,11 @@
 # the sprites, objects and rooms described in assets.py.
 # Build it with GameMaker (Run in the IDE gives the reference results; tools/gmtest.sh builds
 # it with Igor and compares gmRunner's results with those).
-import hashlib, json, os, shutil, struct, sys, uuid, zlib
+# GameMaker: Studio 1's functions (gmt_studio1.gml) are scripts in later versions: GameMaker adds its
+# own to the projects it imports, and so does this, from the GameMaker installed (GMTEST_RUNTIME).
+# With --stubs they are empty instead. That is for gmRunner, which runs its own functions here
+# (--builtins-first), and leaves nothing of GameMaker's in the compiled game kept in tests/gmtest/game.
+import glob, hashlib, json, os, re, shutil, struct, sys, uuid, zipfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 src = os.path.join(here, "src")
@@ -55,6 +59,24 @@ for folder, _, files in sorted(os.walk(src)):
     for fn in sorted(files):
         digest.update(open(os.path.join(folder, fn), "rb").read())
 scripts["gmt_sources"] = '#macro GMT_SOURCES "%s"\n' % digest.hexdigest()
+
+# The scripts of GameMaker's that the tests call, and those they call themselves.
+runtime = os.environ.get("GMTEST_RUNTIME") or (sorted(glob.glob("/Users/Shared/GameMakerStudio2*/Cache/runtimes/runtime-*")) or [""])[-1]
+with zipfile.ZipFile(os.path.join(runtime, "lib", "compatibility.zip")) as z:
+    old = {os.path.basename(n)[:-4]: z.read(n).decode("utf-8-sig") for n in z.namelist() if n.endswith(".gml")}
+old["__global_object_depths"] = 'gml_pragma("global", "__global_object_depths();");\nglobal.__objectID2Depth = [];'
+known, todo = {"__init_global"}, set(re.findall(r"\w+", "\n".join(scripts.values()))) & set(old)
+stubs = "--stubs" in sys.argv
+while todo:
+    s = todo.pop()
+    known.add(s)
+    scripts[s] = "function %s() {\n%s\n}\n" % (s, "" if stubs else old[s])
+    if not stubs:
+        words = set(re.findall(r"\w+", old[s])) | {n for n in old if n.startswith("__init_") and n[7:] in s} | \
+                ({"__init_d3d"} if "e__YYM" in old[s] else set()) | \
+                ({"__global_object_depths"} if "__objectID2Depth" in old[s] else set())
+        todo |= (words & set(old)) - known
+
 for s, code in scripts.items():
     write("scripts/%s/%s.gml" % (s, s), code)
     resource("scripts", obj("GMScript", s, "v1", isCompatibility=False, isDnD=False, parent=parent))

@@ -128,7 +128,8 @@ public:
     }
     void setColorMask(bool r, bool g, bool b, bool a);
     void setAlphaTest(bool on, float ref);
-    void setFog(bool on, uint32_t gmColor);
+    // From `start` (seen from the camera) on, things take on the colour, and at `end` they have it.
+    void setFog(bool on, uint32_t gmColor, double start, double end);
     void setShader(int shader);  // -1 = built-in
     int shader() const { return shader_; }
 
@@ -192,6 +193,7 @@ private:
     float alphaRef_ = 0;
     bool fog_ = false;
     uint32_t fogColor_ = 0;
+    double fogStart_ = 0, fogEnd_ = 1;
     uint64_t stateVersion_ = 1;
     float world_[16], view_[16], proj_[16];
     uint64_t matrixVersion_ = 1;

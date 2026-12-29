@@ -42,8 +42,11 @@ rm -rf "${work:?}"; mkdir -p "$work"
 if [ "${1:-}" = "--prebuilt" ]; then
     game="$kept"
 else
-    python3 "$root/tests/gmtest/make_project.py" >/dev/null
+    # Without GameMaker's scripts for the functions of its Studio 1, which are gmRunner's own to have;
+    # the project for the IDE gets them.
+    python3 "$root/tests/gmtest/make_project.py" --stubs >/dev/null
     "$root/tools/gm-build.sh" "$root/tests/gmtest/gmtest/gmtest.yyp" "$work/game"
+    python3 "$root/tests/gmtest/make_project.py" >/dev/null
     sources="$(cd "$root/tests/gmtest" && find src make_project.py assets.py -type f | LC_ALL=C sort | xargs shasum | shasum | cut -d' ' -f1)"
     if [ "$(head -1 "$kept/sources.sha" 2>/dev/null)" != "$sources" ]; then
         rm -rf "${kept:?}"; mkdir -p "$kept"
@@ -61,7 +64,7 @@ display=--hidden; drawing=1
 
 results="$work/save/gmtest_results.txt"
 play() {  # (perl's alarm ends a run that never finishes: macOS has no timeout command)
-    perl -e 'alarm 60; exec @ARGV' "$runner" "$game" $display --fast --frames 900 --mute --save-dir "$work/save" \
+    perl -e 'alarm 60; exec @ARGV' "$runner" "$game" $display --fast --frames 900 --mute --builtins-first --save-dir "$work/save" \
         >> "$work/gmrunner.log" 2>&1 || true
     [ -f "$results" ] || { echo "gmRunner wrote no results; see $work/gmrunner.log" >&2; exit 1; }
 }

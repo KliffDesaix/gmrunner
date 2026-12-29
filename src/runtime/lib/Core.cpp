@@ -560,7 +560,6 @@ void registerAllBuiltins(Runner& rt) {
     registerInputBuiltins(rt);
     registerFileBuiltins(rt);
     registerParticleBuiltins(rt);
-    registerActionBuiltins(rt);
     registerJsonBuiltins(rt);
     registerSkeletonBuiltins(rt);
 #ifdef GMR_SKELETON_MODULE
@@ -581,7 +580,10 @@ void registerAllBuiltins(Runner& rt) {
     registerNetworkBuiltins(rt);
     registerPhysicsBuiltins(rt);
     registerSettingsBuiltins(rt);  // replaces some that did nothing
-    registerGms2Builtins(rt);  // last: overrides some 1.4 versions (script_execute)
+    registerGms2Builtins(rt);  // overrides some 1.4 versions (script_execute)
+    registerD3dBuiltins(rt);
+    registerActionBuiltins(rt);
+    registerStudio1Builtins(rt);
     for (const auto& f : rt.dw.extensionFunctions)
         if (!rt.vm.hasBuiltin(f.name))
             rt.vm.registerBuiltin(std::string(f.name).c_str(),

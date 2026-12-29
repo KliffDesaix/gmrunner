@@ -425,7 +425,7 @@ GMFN(gpu_get_fog) {
     GMArray* a = arr.writableArray();
     a->rows.resize(1);
     a->rows[0] = {boolV(G.fogOn()), Value(static_cast<double>(G.fogColor() | (G.fogOn() ? 0xFF000000u : 0u))),
-                  Value(G.fogStart), Value(G.fogEnd)};
+                  Value(G.fogStart()), Value(G.fogEnd())};
     return arr;
 }
 
@@ -648,8 +648,10 @@ GMFN(draw_texture_flush) {
     return Value();
 }
 GMFN(texture_is_ready) { return boolV(true); }
-GMFN(texture_get_uvs) {  // a whole texture page: left, top, right, bottom, then offsets and ratios
-    return numArray({0, 0, 1, 1, 0, 0, 1, 1});
+GMFN(texture_get_uvs) {  // where on its page an image is, as sprite_get_uvs; a surface is all of its own
+    double uv[8];
+    if (!G.textureUVs(texArg(ARG(0)), uv)) return numArray({0, 0, 1, 1, 0, 0, 1, 1});
+    return numArray({uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], uv[6], uv[7]});
 }
 GMFN(texture_get_texel_width) {
     uint32_t t;

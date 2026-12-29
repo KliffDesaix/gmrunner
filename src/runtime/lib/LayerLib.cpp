@@ -682,8 +682,16 @@ GMFN(layer_get_id_at_depth) {  // every layer at that depth, or [-1]
 }
 GMFN(layer_element_move) {  // (element, layer): appended to the target layer
     LayerElement* e = rt.elementById(I(0));
-    if (!e) return Value(-1.0);
     Layer* to = layerArg(rt, args, argc, 1);
+    if (!e) {
+        auto tile = std::find_if(rt.tiles.begin(), rt.tiles.end(), [&](const Tile& t) { return t.id == I(0) && t.layer >= 0; });
+        if (tile == rt.tiles.end()) return Value(-1.0);
+        if (!to || to->id == tile->layer) return Value();
+        tile->layer = to->id;
+        tile->depth = to->depth;
+        std::rotate(tile, tile + 1, rt.tiles.end());
+        return Value();
+    }
     if (!to || to->id == e->layer) return Value();
     if (Layer* from = rt.layerById(e->layer))
         from->elements.erase(std::remove(from->elements.begin(), from->elements.end(), e->id), from->elements.end());

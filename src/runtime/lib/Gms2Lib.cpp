@@ -109,7 +109,8 @@ GMFN(gml_array_get) {
     return a->rows[0][static_cast<size_t>(i)];
 }
 GMFN(is_callable) { return yesNo(ARG(0).isMethod()); }
-GMFN(is_numeric) { return yesNo(ARG(0).isNumeric() && !ARG(0).isRef()); }
+// Unlike is_real, true for references to assets and instances too, but not for "self" (a struct).
+GMFN(is_numeric) { return yesNo(ARG(0).isNumeric() && !(ARG(0).isRef() && ARG(0).refKind() == RefKind::Self)); }
 GMFN(is_nan) { return yesNo(ARG(0).isNumeric() && std::isnan(ARG(0).num())); }
 GMFN(is_infinity) { return yesNo(ARG(0).isNumeric() && std::isinf(ARG(0).num())); }
 GMFN(typeof) {
@@ -462,15 +463,10 @@ GMFN(instance_create_layer) {
 // gpu_* (GMS2 names for the draw_set_* state)
 
 GMFN(gpu_set_fog) {  // (on, colour, start, end) or one array
-    if (GMArray* a = ARG(0).arr()) {
-        auto* r = row(ARG(0));
-        G.setFog(r->size() > 0 && (*r)[0].truthy(), r->size() > 1 ? static_cast<uint32_t>((*r)[1].toInt64()) & 0xFFFFFF : 0);
-        (void)a;
-    } else {
-        G.setFog(B(0), C(1));
-        G.fogStart = D(2);
-        G.fogEnd = D(3);
-    }
+    std::vector<Value> v(args, args + argc);
+    if (auto* r = row(ARG(0))) v = *r;
+    v.resize(4);
+    G.setFog(v[0].truthy(), static_cast<uint32_t>(v[1].toInt64()) & 0xFFFFFF, argNum(v[2]), argNum(v[3]));
     return Value();
 }
 GMFN(gpu_set_blendmode) { G.setBlendMode(I(0)); return Value(); }
@@ -1154,14 +1150,17 @@ static double pointDir(double x1, double y1, double x2, double y2) {
 }
 static bool mpLinearStep(Runner& rt, Instance* self, Instance* other, double gx, double gy, double speed, int obj, bool all) {
     if (self->x == gx && self->y == gy) return true;
-    double dist = std::hypot(self->x - gx, self->y - gy), nx = gx, ny = gy;
-    bool reached = dist <= speed;
+    // In single precision, as GameMaker: the rounding decides where a long walk ends up.
+    float nx = static_cast<float>(gx), ny = static_cast<float>(gy), step = static_cast<float>(speed);
+    float dx = nx - self->x, dy = ny - self->y, dist = std::sqrt(dx * dx + dy * dy);
+    bool reached = dist <= step;
     if (!reached) {
-        nx = self->x + speed * (gx - self->x) / dist;
-        ny = self->y + speed * (gy - self->y) / dist;
+        nx = self->x + step * dx / dist;
+        ny = self->y + step * dy / dist;
     }
     if (!mpFree(rt, self, other, nx, ny, obj, all)) return reached;
-    self->setSpeedDir(self->speed, pointDir(self->x, self->y, nx, ny));
+    float dir = std::atan2(self->y - ny, nx - self->x) * 180.0f / static_cast<float>(M_PI);
+    self->setSpeedDir(self->speed, dir < 0 ? dir + 360.0f : dir);
     self->x = nx;
     self->y = ny;
     return reached;

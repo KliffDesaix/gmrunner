@@ -67,3 +67,6 @@ save.buffer.state: the same as save.file.state
 draw.copy.format.r8: gmRunner has these surfaces where the graphics driver can draw to them
 draw.copy.format.rg8: the same
 set.defaults.other: the texture's page isn't loaded yet in GameMaker, and its macOS runner has no sleep margin
+s1.action.particles: GameMaker's script takes the number of the particle type for its id
+draw.s1.action.gradients: GameMaker's scripts call functions that no longer exist
+s1.action.change: GameMaker stops at instance_change, which it has taken out; games that still call it go on here

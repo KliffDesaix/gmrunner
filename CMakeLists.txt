@@ -47,6 +47,9 @@ add_library(gmcore STATIC
   src/runtime/lib/AudioInputLib.cpp
   src/runtime/lib/FileLib.cpp
   src/runtime/lib/ParticleLib.cpp
+  src/runtime/lib/D3dLib.cpp
+  src/runtime/lib/ActionLib.cpp
+  src/runtime/lib/Studio1Lib.cpp
   src/runtime/lib/Gms2Lib.cpp
   src/runtime/lib/JsonLib.cpp
   src/runtime/lib/BufferLib.cpp

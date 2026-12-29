@@ -26,8 +26,12 @@ uniform vec4 gm_AmbientColour;
 uniform vec4 gm_Lights_Direction[8];
 uniform vec4 gm_Lights_PosRange[8];
 uniform vec4 gm_Lights_Colour[8];
+uniform bool gm_VS_FogEnabled;
+uniform float gm_FogStart;
+uniform float gm_RcpFogRange;
 varying vec2 v_vTexcoord;
 varying vec4 v_vColour;
+varying float v_vFog;
 void main() {
     vec4 pos = vec4(in_Position, 1.0);
     gl_Position = gm_Matrices[4] * pos;
@@ -42,13 +46,16 @@ void main() {
             vec4 pr = gm_Lights_PosRange[i];
             vec3 d = wpos - pr.xyz;
             float len = length(d);
-            float atten = (pr.w > 0.0 && len <= pr.w) ? 1.0 / (1.0 + len / pr.w) : 0.0;
-            if (len > 0.0) acc += gm_Lights_Colour[i] * max(0.0, dot(n, d / len)) * atten;
+            // As bright everywhere within its range (GameMaker's macOS runner; its web runner fades it).
+            if (len > 0.0 && len <= pr.w) acc += gm_Lights_Colour[i] * max(0.0, dot(n, d / len));
         }
         acc = min(vec4(1.0), acc * in_Colour + gm_AmbientColour);
         v_vColour = vec4(acc.rgb, in_Colour.a);
     }
     v_vTexcoord = in_TextureCoord;
+    v_vFog = 0.0;
+    // Kept to what a fragment shader's medium precision holds.
+    if (gm_VS_FogEnabled) v_vFog = clamp(((gm_Matrices[3] * pos).z - gm_FogStart) * gm_RcpFogRange, -1000.0, 1000.0);
 }
 )";
 
@@ -56,6 +63,7 @@ static const char* kDefaultFS = R"(
 precision mediump float;
 varying vec2 v_vTexcoord;
 varying vec4 v_vColour;
+varying float v_vFog;
 uniform sampler2D gm_BaseTexture;
 uniform bool gm_PS_FogEnabled;
 uniform vec4 gm_FogColour;
@@ -64,7 +72,7 @@ uniform float gm_AlphaRefValue;
 void main() {
     vec4 c = v_vColour * texture2D(gm_BaseTexture, v_vTexcoord);
     if (gm_AlphaTestEnabled && c.a <= gm_AlphaRefValue) discard;
-    if (gm_PS_FogEnabled) c.rgb = gm_FogColour.rgb;
+    if (gm_PS_FogEnabled) c.rgb = mix(c.rgb, gm_FogColour.rgb, clamp(v_vFog, 0.0, 1.0));
     gl_FragColor = c;
 }
 )";
@@ -544,11 +552,13 @@ void Renderer::setAlphaTest(bool on, float ref) {
     stateVersion_++;
 }
 
-void Renderer::setFog(bool on, uint32_t color) {
-    if (on == fog_ && color == fogColor_) return;
+void Renderer::setFog(bool on, uint32_t color, double start, double end) {
+    if (on == fog_ && color == fogColor_ && start == fogStart_ && end == fogEnd_) return;
     flush();
     fog_ = on;
     fogColor_ = color;
+    fogStart_ = start;
+    fogEnd_ = end;
     stateVersion_++;
 }
 
@@ -609,8 +619,10 @@ void Renderer::useProgram(Program& p) {
         if (p.uFogColour >= 0)
             Uniform4f(p.uFogColour, (fogColor_ & 0xFF) / 255.f, ((fogColor_ >> 8) & 0xFF) / 255.f,
                       ((fogColor_ >> 16) & 0xFF) / 255.f, 1.f);
-        if (p.uFogStart >= 0) Uniform1f(p.uFogStart, 0.f);
-        if (p.uRcpFogRange >= 0) Uniform1f(p.uRcpFogRange, 0.f);
+        // Start and end the same: all fog, as games use it to draw something in one colour.
+        double range = fogEnd_ - fogStart_;
+        if (p.uFogStart >= 0) Uniform1f(p.uFogStart, range != 0 ? static_cast<float>(fogStart_) : -1e6f);
+        if (p.uRcpFogRange >= 0) Uniform1f(p.uRcpFogRange, range != 0 ? static_cast<float>(1 / range) : 1.f);
         if (p.uBaseTexture >= 0) Uniform1i(p.uBaseTexture, 0);
         p.stateVersion = stateVersion_;
     }

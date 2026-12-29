@@ -288,6 +288,30 @@ void Graphics::setCullMode(int mode) {
     r_.setCull(mode);
 }
 
+void Graphics::setMode3d(bool on) {
+    mode3d = on;
+    setZTest(on);
+    setZWrite(on);
+    if (!on) {
+        drawZ = 0;
+        setCullMode(0);  // drawing in two dimensions doesn't care which way round things are
+    }
+}
+
+// The projection 3D mode starts from: the area from above, from as far away as it is wide.
+Graphics::TargetState Graphics::seenIn3d(TargetState s) const {
+    if (!mode3d || s.custom || s.pw == 0 || s.ph == 0) return s;
+    double a = s.pa * M_PI / 180.0, ca = std::cos(a), sa = std::sin(a);
+    double cx = s.px + s.pw / 2, cy = s.py + s.ph / 2;
+    s.custom = true;
+    s.view = {float(ca), float(-sa), 0, 0, float(sa), float(ca), 0, 0, 0, 0, 1, 0,
+              float(-(ca * cx + sa * cy)), float(-(-sa * cx + ca * cy)), float(s.pw), 1};
+    const float zf = 32000, depth = zf / (zf - 1);
+    if (perspective3d) s.proj = {2, 0, 0, 0, 0, float(-2 * s.pw / s.ph), 0, 0, 0, 0, depth, 1, 0, 0, -depth, 0};
+    else s.proj = {float(2 / s.pw), 0, 0, 0, 0, float(2 / s.ph), 0, 0, 0, 0, 1 / (zf - 1), 0, 0, 0, 1 / (1 - zf), 1};
+    return s;
+}
+
 void Graphics::bindAndSetup(int target, int w, int h) {
     restoreState({target, 0, 0, w, h, 0, 0, static_cast<double>(w), static_cast<double>(h), 0});
 }
@@ -471,7 +495,7 @@ void Graphics::shaderUniformWorldMatrix(int location) {
 Graphics::GpuState Graphics::gpuState() const {
     return {blendSrc_, blendDst_, blendSrcA_, blendDstA_, alphaBlend_, alphaTest_, alphaRef_,
             {colorMask_[0], colorMask_[1], colorMask_[2], colorMask_[3]}, fogOn_, fogColor_, texFilter_,
-            zTest_, zWrite_, zFunc_, cull_, blendEq_, blendEqA_, texRepeat, fogStart, fogEnd};
+            zTest_, zWrite_, zFunc_, cull_, blendEq_, blendEqA_, texRepeat, fogStart_, fogEnd_};
 }
 void Graphics::setGpuState(const GpuState& st) {
     blendSrc_ = st.blendSrc;
@@ -484,9 +508,7 @@ void Graphics::setGpuState(const GpuState& st) {
     alphaRef_ = st.alphaRef;
     setAlphaTest(st.alphaTest);
     setColorWrite(st.colorMask[0], st.colorMask[1], st.colorMask[2], st.colorMask[3]);
-    setFog(st.fog, st.fogColor);
-    fogStart = st.fogStart;
-    fogEnd = st.fogEnd;
+    setFog(st.fog, st.fogColor, st.fogStart, st.fogEnd);
     setTexFilter(st.filter);
     if (st.repeat != texRepeat) setTexRepeat(st.repeat);
     zTest_ = st.zTest;
@@ -503,10 +525,12 @@ void Graphics::setAlphaTestRef(double ref) {
     alphaRef_ = ref;
     r_.setAlphaTest(alphaTest_, static_cast<float>(alphaRef_ / 255.0));
 }
-void Graphics::setFog(bool on, uint32_t c) {
+void Graphics::setFog(bool on, uint32_t c, double start, double end) {
     fogOn_ = on;
     fogColor_ = c;
-    r_.setFog(on, c);
+    fogStart_ = start;
+    fogEnd_ = end;
+    r_.setFog(on, c, start, end);
 }
 
 bool Graphics::shaderSet(int shader) {
@@ -1060,12 +1084,20 @@ void Graphics::primitiveBegin(int kind, int texture) {
     primKind_ = kind;
     int w = 0, h = 0;
     if (!textureInfo(texture, primTex_, w, h)) primTex_ = r_.whiteTexture();
-    primUv_[0] = primUv_[1] = 0, primUv_[2] = primUv_[3] = 1;
-    if (int item = texture - kItemTexBase; item >= 0 && static_cast<size_t>(item) < rt_.dw.tpag.size() && w > 0 && h > 0) {
-        const TexturePageItem& t = rt_.dw.tpag[item];
-        primUv_[0] = float(t.srcX) / w, primUv_[1] = float(t.srcY) / h, primUv_[2] = float(t.srcW) / w, primUv_[3] = float(t.srcH) / h;
-    }
+    textureArea(texture, primUv_);
     prim_.clear();
+}
+
+bool Graphics::textureArea(double handle, float (&uv)[4]) const {
+    uv[0] = uv[1] = 0, uv[2] = uv[3] = 1;
+    int item = static_cast<int>(handle) - kItemTexBase;
+    if (item < 0 || static_cast<size_t>(item) >= rt_.dw.tpag.size()) return false;
+    const TexturePageItem& t = rt_.dw.tpag[item];
+    if (t.texture < 0 || static_cast<size_t>(t.texture) >= pages_.size()) return false;
+    const float w = static_cast<float>(pages_[t.texture].w), h = static_cast<float>(pages_[t.texture].h);
+    if (w <= 0 || h <= 0) return false;
+    uv[0] = t.srcX / w, uv[1] = t.srcY / h, uv[2] = t.srcW / w, uv[3] = t.srcH / h;
+    return true;
 }
 
 bool Graphics::textureInfo(double handle, uint32_t& tex, int& w, int& h) {
@@ -1095,9 +1127,14 @@ int Graphics::spriteTexture(int sprite, double subimg) const {
 }
 
 bool Graphics::spriteUVs(int sprite, double subimg, double (&out)[8]) const {
-    int tp = spriteFrame(sprite, subimg);
-    if (tp < 0) return false;
-    const TexturePageItem& t = rt_.dw.tpag[tp];
+    return itemUVs(spriteFrame(sprite, subimg), out);
+}
+
+bool Graphics::textureUVs(double handle, double (&out)[8]) const { return itemUVs(static_cast<int>(handle) - kItemTexBase, out); }
+
+bool Graphics::itemUVs(int item, double (&out)[8]) const {
+    if (item < 0 || static_cast<size_t>(item) >= rt_.dw.tpag.size()) return false;
+    const TexturePageItem& t = rt_.dw.tpag[item];
     if (t.texture < 0 || static_cast<size_t>(t.texture) >= pages_.size() || pages_[t.texture].w <= 0) return false;
     const Page& p = pages_[t.texture];
     out[0] = static_cast<double>(t.srcX) / p.w;
@@ -1418,6 +1455,12 @@ void Graphics::deleteFont(int font) {
     if (this->font == font) this->font = -1;
 }
 
+void Graphics::moveFont(int from, int to) {
+    if (!fontExists(from) || !fontExists(to) || from == to) return;
+    fonts_[to] = std::move(fonts_[from]);
+    fonts_[from] = FontRec();
+}
+
 bool Graphics::fontExists(int font) const {
     return font >= 0 && static_cast<size_t>(font) < fonts_.size() && fonts_[font].live;
 }
@@ -1650,6 +1693,8 @@ bool Graphics::surfaceSetTarget(int id) {
     targetStack_.push_back(currentState());
     int t = surfaces_[id];
     bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
+    if (mode3d) restoreState(seenIn3d(currentState()));
+    rt_.enterSurface(r_.targetWidth(t), r_.targetHeight(t));
     return true;
 }
 
@@ -1658,6 +1703,7 @@ bool Graphics::surfaceResetTarget() {
     TargetState s = targetStack_.back();
     targetStack_.pop_back();
     restoreState(s);
+    rt_.leaveSurface();
     return true;
 }
 
@@ -1786,8 +1832,10 @@ void Graphics::runDrawEvent(uint32_t subtype, bool sortedByDepth) {
         if (Runner::live(i) && i->visible && rt_.findHandler(i->object, EV_DRAW, subtype)) list.push_back(i);
     if (sortedByDepth)
         std::stable_sort(list.begin(), list.end(), [](Instance* a, Instance* b) { return a->depth > b->depth; });
-    for (Instance* i : list)
+    for (Instance* i : list) {
+        if (mode3d && !drawingGui_) drawZ = std::max(-16000.0, std::min(16000.0, static_cast<double>(i->depth)));
         if (Runner::live(i)) rt_.performEvent(i, EV_DRAW, subtype);
+    }
 }
 
 void Graphics::drawTile(const Tile& t) {
@@ -2158,10 +2206,15 @@ void Graphics::drawRoomPass() {
         setAlphaBlend(false);
         int sh = shader_;
         r_.setShader(-1);
+        if (mode3d) r_.setDepth(false, false, zFunc_);
         drawRect(projX_ - 1, projY_ - 1, projX_ + projW_ + 1, projY_ + projH_ + 1, false, rt_.bgColor, rt_.bgColor,
                  rt_.bgColor, rt_.bgColor, 1);
         r_.setShader(sh);
         setAlphaBlend(ab);
+    }
+    if (mode3d) {  // the view starts anew, and its background is behind everything
+        r_.setDepth(zTest_, zWrite_, zFunc_);
+        r_.clearDepth();
     }
     drawRoomBackgrounds(false);
     if (rt_.ui && !rt_.ui->layers.empty()) rt_.ui->layOut(Layer::View, projW_, projH_);
@@ -2199,6 +2252,7 @@ void Graphics::drawRoomPass() {
         return a.order < b.order;
     });
     for (auto& it : items) {
+        if (mode3d) drawZ = std::max(-16000.0, std::min(16000.0, it.depth));
         if (it.kind == 0) {
             Instance* inst = static_cast<Instance*>(it.ptr);
             if (!Runner::live(inst) || !inst->visible) continue;
@@ -2211,6 +2265,7 @@ void Graphics::drawRoomPass() {
             rt_.particles->draw(it.index);
         }
     }
+    if (mode3d) drawZ = 0;
     drawRoomBackgrounds(true);
     runDrawEvent(DRAW_END, true);
 }
@@ -2220,6 +2275,7 @@ void Graphics::drawFrame() {
     ensureBackbuffer();
     ensureAppSurface();
     targetStack_.clear();
+    rt_.camerasBefore.clear();
 
     bindAndSetup(backbuffer_, winW_, winH_);
     r_.clear(0, 1);
@@ -2259,19 +2315,31 @@ void Graphics::drawFrame() {
                 st.custom = true;
                 rt_.cameraMatrices(*cam, st.view.data(), st.proj.data());
             }
-            restoreState(st);
+            restoreState(seenIn3d(st));
             rt_.activeCamera = cam ? view.camera : -1;
             drawRoomPass();
         }
         rt_.viewCurrent = 0;
     } else {
         rt_.viewCurrent = 0;
-        restoreState({app, 0, 0, appW_, appH_, 0, 0, rt_.roomWidth, rt_.roomHeight, 0});
+        restoreState(seenIn3d({app, 0, 0, appW_, appH_, 0, 0, rt_.roomWidth, rt_.roomHeight, 0}));
         rt_.activeCamera = rt_.defaultCamera;
         drawRoomPass();
     }
     rt_.activeCamera = -1;  // none outside the room's draw (YoYo: SetActiveCamera(-1))
     while (!targetStack_.empty()) surfaceResetTarget();
+
+    // What follows is flat again, whatever the room's drawing left behind.
+    const GpuState room = gpuState();
+    const bool room3d = mode3d;
+    float roomWorld[16];
+    std::copy(r_.worldMatrix(), r_.worldMatrix() + 16, roomWorld);
+    if (room3d) {
+        setMode3d(false);
+        setFog(false, 0, 0, 0);
+        static const float none[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        r_.setWorld(none);
+    }
 
     bindAndSetup(backbuffer_, winW_, winH_);
     if (appSurfaceAutoDraw) {
@@ -2304,8 +2372,17 @@ void Graphics::drawFrame() {
     if (uiLayers) drawUILayers(DRAW_END);
     runDrawEvent(DRAW_GUI_END, true);
     while (!targetStack_.empty()) surfaceResetTarget();
+    if (cursorSprite >= 0) {
+        bindAndSetup(backbuffer_, winW_, winH_);
+        drawSprite(cursorSprite, static_cast<double>(cursorFrame_++), rt_.input.mouseX, rt_.input.mouseY, 1, 1, 0, 0xFFFFFF, 1);
+    }
     r_.flush();
     drawingGui_ = false;
+    if (room3d) {
+        mode3d = true;
+        setGpuState(room);
+        r_.setWorld(roomWorld);
+    }
 }
 
 void Graphics::present(int screenW, int screenH) {
@@ -2315,7 +2392,7 @@ void Graphics::present(int screenW, int screenH) {
     int sh = shader_;
     bool ab = alphaBlend_;
     r_.setShader(-1);
-    r_.setFog(false, 0);
+    r_.setFog(false, 0, 0, 0);
     r_.setAlphaTest(false, 0);
     r_.setColorMask(true, true, true, true);
     bindAndSetup(-1, screenW, screenH);

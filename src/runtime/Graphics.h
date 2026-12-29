@@ -36,6 +36,7 @@ public:
     void windowToView(int view, double wx, double wy, double& rx, double& ry) const;
     void portScale(double& sx, double& sy) const;
     bool drawingGui_ = false;
+    int cursorFrame_ = 0;
     int applicationWidth() const { return appW_; }
     int applicationHeight() const { return appH_; }
     uint32_t windowColor = 0;  // window_set_colour: around the game image
@@ -65,6 +66,7 @@ public:
     bool presentIntegerScale = false;
     int presentRotation = 0;  // 0 or 90/270 for vertical (TATE) handheld play
     bool readBackbuffer(std::vector<uint8_t>& rgba, int& w, int& h);
+    int32_t cursorSprite = -1;  // drawn at the mouse, over everything else (cursor_sprite)
     bool drawingGui() const { return drawingGui_; }  // from the first Draw GUI event to the last
 
     // ---- draw state
@@ -84,7 +86,7 @@ public:
     void setColorWrite(bool r, bool g, bool b, bool a);
     void setAlphaTest(bool on);
     void setAlphaTestRef(double ref);
-    void setFog(bool on, uint32_t color);
+    void setFog(bool on, uint32_t color, double start, double end);
     // gpu_push_state / gpu_pop_state / gpu_get_*: the GPU state GameMaker tracks.
     struct GpuState {
         int blendSrc, blendDst, blendSrcA, blendDstA;
@@ -112,8 +114,9 @@ public:
     bool alphaTestOn() const { return alphaTest_; }
     double alphaTestRef() const { return alphaRef_; }
     const bool* colorMask() const { return colorMask_; }
-    double fogStart = 0, fogEnd = 1;  // recorded: fog here is one colour, however far away
     bool fogOn() const { return fogOn_; }
+    double fogStart() const { return fogStart_; }
+    double fogEnd() const { return fogEnd_; }
     uint32_t fogColor() const { return fogColor_; }
     bool texFilter() const { return texFilter_; }
     bool texRepeat = false;  // gpu_set_tex_repeat
@@ -165,6 +168,12 @@ public:
     // gpu_set_depth: the z of what is drawn next (0 until a game sets it; reset for each
     // instance's draw events, as GameMaker resets it to the depth being drawn), and the depth
     // gpu_get_depth reports otherwise (the layer or instance being drawn).
+    // Studio 1's 3D mode (d3d_start): depth counts, views and surfaces are seen in perspective, and
+    // each instance is drawn at its depth.
+    bool mode3d = false, perspective3d = true;
+    void setMode3d(bool on);
+    double projWidth() const { return projW_; }
+    double projHeight() const { return projH_; }
     double drawZ = 0, drawDepth = 0;
     bool drawZSet = false;
     int texMipEnable = 2;  // gpu_set_tex_mip_enable: recorded (mipmaps aren't generated)
@@ -178,6 +187,9 @@ public:
     void drawPoint(double x, double y, uint32_t c, double a);
     void drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a);
     void drawPolyline(const std::vector<Vertex>& points);  // one-pixel lines from point to point
+    // Where the image behind a texture handle is on its page (left, top, width, height, of 1); false:
+    // it is the whole page.
+    bool textureArea(double handle, float (&uv)[4]) const;
     void primitiveBegin(int kind, int texture = -1);
     void primitiveVertex(double x, double y, uint32_t c, double a, double u = 0, double v = 0);
     void primitiveEnd();
@@ -207,7 +219,8 @@ public:
     };
     bool runtimeFontInfo(int font, RuntimeFontInfo& out) const;
     bool fontExists(int font) const;
-    void deleteFont(int font);  // font_delete: fonts added at runtime only
+    void deleteFont(int font);
+    void moveFont(int from, int to);  // font_replace: `to` becomes the font just added  // font_delete: fonts added at runtime only
     void drawText(double x, double y, const std::string& s, double sep, double w, double xs, double ys, double rot,
                   uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a);
     double stringWidth(const std::string& s, double sep = -1, double w = -1);
@@ -250,6 +263,8 @@ public:
     std::vector<uint8_t> itemPixels(int tpag);
     // sprite_get_uvs: page UVs (left, top, right, bottom), trimmed x/y offset, kept width/height ratio.
     bool spriteUVs(int sprite, double subimg, double (&out)[8]) const;
+    bool textureUVs(double handle, double (&out)[8]) const;  // the same for a texture handle of an image
+    bool itemUVs(int item, double (&out)[8]) const;
     // vertex_submit: raw vertices in a GameMaker vertex format, with a texture handle (-1 = none).
     void drawVertexBuffer(uint32_t glMode, double texture, const uint8_t* data, int count, int stride,
                           const std::vector<Renderer::Attr>& attrs);
@@ -360,6 +375,7 @@ private:
         std::array<float, 16> view{}, proj{};
     };
     TargetState currentState() const;
+    TargetState seenIn3d(TargetState s) const;
     // Layer filters (Filters.cpp): the game's own filter shaders run over a layer (single-layer
     // effects) or over everything drawn up to it (effect layers), as YoYo's yyFilterHost.
     struct EffectParam {
@@ -451,6 +467,7 @@ private:
     bool colorMask_[4] = {true, true, true, true};
     bool fogOn_ = false;
     uint32_t fogColor_ = 0;
+    double fogStart_ = 0, fogEnd_ = 1;
     bool texFilter_ = false;
     bool zTest_ = false, zWrite_ = true;
     int zFunc_ = 4, cull_ = 0;

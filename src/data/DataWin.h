@@ -127,6 +127,7 @@ struct Background {  // GMS2: tileset
     int32_t sprite = -1;                        // that sprite, where the game has it (collision shapes)
     int64_t frameTime = 0;  // microseconds per animation frame
     std::vector<uint32_t> tileIds;  // tileCount * framesPerTile
+    bool deleted = false;           // background_delete
 };
 
 struct Glyph {
@@ -216,6 +217,7 @@ struct RoomBackground {
     bool tileX, tileY;
     int32_t speedX, speedY;
     bool stretch;
+    float alpha = 1;  // room_set_background
 };
 
 struct RoomView {

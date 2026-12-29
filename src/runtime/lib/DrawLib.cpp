@@ -33,7 +33,6 @@ GMFN(draw_enable_alphablend) { G.setAlphaBlend(B(0)); return Value(); }
 GMFN(draw_set_colour_write_enable) { G.setColorWrite(B(0), B(1), B(2), B(3)); return Value(); }
 GMFN(draw_set_alpha_test) { G.setAlphaTest(B(0)); return Value(); }
 GMFN(draw_set_alpha_test_ref_value) { G.setAlphaTestRef(D(0)); return Value(); }
-GMFN(d3d_set_fog) { G.setFog(B(0), C(1)); return Value(); }
 GMFN(texture_set_interpolation) { G.setTexFilter(B(0)); return Value(); }
 
 // ---- sprites
@@ -532,7 +531,7 @@ void registerDrawBuiltins(Runner& rt) {
     GMREG(draw_set_halign); GMREG(draw_set_valign); GMREG(draw_set_circle_precision); GMREG(draw_set_blend_mode);
     GMREG(draw_set_blend_mode_ext); GMREG(draw_enable_alphablend); GMREG(draw_set_colour_write_enable);
     GMALIAS(draw_set_color_write_enable, draw_set_colour_write_enable); GMREG(draw_set_alpha_test);
-    GMREG(draw_set_alpha_test_ref_value); GMREG(d3d_set_fog); GMREG(texture_set_interpolation);
+    GMREG(draw_set_alpha_test_ref_value); GMREG(texture_set_interpolation);
     GMREG(draw_self); GMREG(draw_sprite); GMREG(draw_sprite_ext); GMREG(draw_sprite_part); GMREG(draw_sprite_part_ext);
     GMREG(draw_sprite_general); GMREG(draw_sprite_stretched); GMREG(draw_sprite_stretched_ext);
     GMREG(draw_background); GMREG(draw_background_ext); GMREG(draw_background_part); GMREG(draw_background_part_ext);
