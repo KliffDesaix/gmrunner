@@ -41,6 +41,10 @@ public:
     enum Format { RGBA8 = 6, R16F = 9, R32F = 10, RGBA4 = 11, R8 = 12, RG8 = 13, RGBA16F = 14, RGBA32F = 15 };
     int createTarget(int w, int h, int format = RGBA8);
     int targetFormat(int id) const { return targetExists(id) ? targets_[id].format : -1; }
+    static int pixelSize(int format);  // bytes
+    // All of a target's pixels in its own format, the top row first.
+    void readTarget(int id, std::vector<uint8_t>& pixels);
+    void writeTarget(int id, const uint8_t* pixels);
     bool formatSupported(int format);  // the driver can draw to it
     void deleteTarget(int id);
     bool targetExists(int id) const;

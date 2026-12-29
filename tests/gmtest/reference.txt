@@ -544,7 +544,7 @@ set.defaults.stencil = [0, 8, 0, 4294967295, 4294967295, 1, 1, 1]
 set.defaults.draw = [16777215, 1, ref ref font -1, 0, 0, 24, 0, 1, 1, bool 0, 0]
 set.defaults.game = [60, "16666.666667", 60, "gmtest", 0, bool 1, bool 1, 0, -1, 0, 0, "", 0, 0, 100, -1, 0, 0, bool 1, 0, bool 1, 0, 0.50]
 set.defaults.audio = error
-set.defaults.other = crash
+set.defaults.other = [int32 60000, 1, -1, 0, 0]
 set.gpu_state_map = ["addressu", 1, "addressv", 1, "alphatestenable", 0, "alphatestfunc", 5, "alphatestref", 0, "blendenable", 1, "colorwriteenable", 15, "cullmode", 0, "destblend", 6, "destblendalpha", 6, "fogcolor", 0, "fogenable", 0, "fogend", 1, "fogstart", 0, "magfilter", 1, "maxaniso", 16, "maxmip", 16, "minfilter", 1, "mipbias", 0, "mipenable", 2, "mipfilter", 1, "mipmip", 0, "sepalphaenable", 0, "srcblend", 5, "srcblendalpha", 5, "stencilenable", 0, "stencilfail", 1, "stencilfunc", 8, "stencilpass", 1, "stencilreadmask", 4294967295, "stencilref", 0, "stencilwritemask", 4294967295, "stencilzfail", 1, "zfunc", 4, "ztestenable", 0, "zwriteenable", 1]
 set.gpu_state_back = [0, 0, [1, 1, 1, 1], 1, 1, 1, 77, [1, 0, 1, 0]]
 set.gpu_modes = [0, 0, [5, 6], 1, 1, 1, [5, 2], 1, 3, 3, [1, 4], 1, 2, 2, [5, 4], 1, 4, -1, [2, 2], 4, 5, 1, [5, 2], 5, -1, [7, 4, 7, 4], [2, 1, 9, 11], 2, [2, 2], [1, 4278190335, 10, 20]]
@@ -564,7 +564,7 @@ small.nine = [1, 4, 4, 4, 4, [0, 0, 0, 0, 0], 0, 0, 0, [0, 0, 0, 0, 0], undefine
 small.assets = [1, 0, 3, 5, -1, bool 1, 12, 27, ["x"], 1, 1, [], [], 0, []]
 small.extension = [0, undefined, undefined, undefined, undefined]
 small.url = ["localhost", bool 1, 0, "", ""]
-inst.room = [2, 1, 4, 0, 4, ["obj_base@100", "obj_child@140", "noone", "obj_gmtest@0", "obj_child@140"]]
+inst.room = [2, 1, 4, 0, 4, ["obj_base@100", "obj_child@140", "noone", "obj_gmtest@12", "obj_child@140"]]
 inst.exists = [1, 1, 0, 1, 0, 0, 0]
 inst.create_struct = [77, 2, 3, "hi", 48, "Instances", 0]
 inst.create_depth = [77, bool 0, 0, -1, bool 0, 50, -1, 0]
@@ -572,7 +572,7 @@ inst.defaults = [1, 0, 0, 0, 1, 1, 0, 1, 16777215, 1, 16, 16, 8, 8, 3, 4, 3, 4, 
 inst.scaled = [-32, 8, -16, 4, 1]
 inst.copy = [bool 1, 3, [1, 2], bool 0, 45, 30, "obj_child"]
 inst.change = error
-inst.with_order = [13, 12, 11, 10, 3, 140, 100, 13, 12, 11, 10, 12, 3, 140, 13, 12, 11, 3, 140, 100, 0]
+inst.with_order = [13, 12, 11, 10, 3, 140, 100, 13, 12, 11, 10, 12, 12, 3, 140, 13, 12, 11, 3, 140, 100, 0]
 inst.with_other = [33, 140, 33, 3, 33, 33, 33, bool 0]
 inst.deactivate = [4, 0, 3, 700, 1, 4, 0, 0, 2, 4, 0, 3, 1, 1, 1, 1, 6]
 inst.deactivate_layer = [1, 3]
@@ -1043,7 +1043,7 @@ collide.targets.lists = [3, ["obj_base@500", "obj_child@505", "obj_base@490"], 3
 collide.targets.list_kept = [2, "before"]
 collide.targets.place = [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0]
 collide.targets.distances = "84.403793 84.403793 0.000000 0.000000 1000000.000000 104.019229 0.000000 10.000000 2.000000"
-collide.targets.nearest = ["obj_base@502", "obj_base@502", "obj_disc@600", "obj_gmtest@0", "obj_child@3", "noone", "obj_child@505", "noone"]
+collide.targets.nearest = ["obj_base@502", "obj_base@502", "obj_disc@600", "obj_run_world@0", "obj_child@3", "noone", "obj_child@505", "noone"]
 collide.targets.point_in = [1, 1, 0, 1, 0, 0, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0]
 collide.tiles.points = ".........................../.....########........##..../.....########.......###..../.....########......####..../.....########.....#####..../.####................##..../.####............##..##..../.####............###.##..../.####............######..../.........########....####../.........##########..####../.........###########.####../.........################../.....####################../.....####################../.....####################../.....####################../.........................../.........................../"
 collide.tiles.points_fine = "############......................###/############....................#####/############....................#####/############...................######/############.................########/############................#########/############................#########/############...............##########/############.............############/############............#############/############............#############/..................................###/.......................##.........###/.......................###........###/.......................####.......###/.......................#####......###/.......................######.....###/.......................#######....###/.......................########...###/.......................#########..###/.......................##########.###/.......................##########.###/..######################..........###/"
@@ -1088,7 +1088,7 @@ step.at_40 = [ "solid: 81.464951 113.000000 -7.017834 0.000000 7.017834 180.0000
 step.at_50 = [ "solid: 11.286606 113.000000 -7.017834 0.000000 7.017834 180.000000 0.000000 0.000000 11.286606","child: 290.000000 170.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 290.000000","fall: 462.901398 184.767273 1.676041 0.494692 1.747523 343.555786 0.000000 0.000000 462.901398","friction: 533.948181 180.399994 0.000000 0.000000 0.000000 30.000000 0.000000 0.000000 533.948181","gravity_dir: 361.057678 121.354622 -8.592396 -1.005880 8.651073 173.322998 0.000000 0.000000 361.057678","overlap: 847.000000 200.000000 3.000000 0.000000 3.000000 0.000000 0.000000 0.000000 847.000000","animated: 100.000000 450.000000 0.000000 0.000000 0.000000 0.000000 2.749999 0.000000 100.000000","path: 150.000000 110.000000 0.000000 0.000000 0.000000 270.000000 0.000000 1.000000 150.000000","path_rel: 112.637291 387.362701 0.000000 0.000000 0.000000 225.000000 0.000000 0.223398 112.637291","outside: gone","alarmed: 26.000000 500.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 26.000000","destroyed: gone" ]
 step.at_60 = [ "solid: gone","child: 290.000000 170.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 290.000000","fall: 479.661957 211.714203 1.676041 4.494692 4.797017 290.450165 0.000000 0.000000 479.661957","friction: 533.948181 180.399994 0.000000 0.000000 0.000000 30.000000 0.000000 0.000000 533.948181","gravity_dir: 351.723175 112.501617 8.498824 -1.629371 8.653605 10.852902 0.000000 0.000000 351.723175","overlap: 877.000000 200.000000 3.000000 0.000000 3.000000 0.000000 0.000000 0.000000 877.000000","animated: 100.000000 450.000000 0.000000 0.000000 0.000000 0.000000 1.499998 0.000000 100.000000","path: 150.000000 110.000000 0.000000 0.000000 0.000000 270.000000 0.000000 1.000000 150.000000","path_rel: 134.170151 365.829834 0.000000 0.000000 0.000000 45.000237 0.000000 0.604049 134.170151","outside: gone","alarmed: 26.000000 500.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 26.000000","destroyed: gone" ]
 step.at_70 = [ "solid: gone","child: 290.000000 170.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 290.000000","fall: 496.422516 278.661133 1.676041 8.494693 8.658460 281.161377 0.000000 0.000000 496.422516","friction: 533.948181 180.399994 0.000000 0.000000 0.000000 30.000000 0.000000 0.000000 533.948181","gravity_dir: 417.582520 97.351303 5.023467 -1.409929 5.217577 15.677759 0.000000 0.000000 417.582520","overlap: 907.000000 200.000000 3.000000 0.000000 3.000000 0.000000 0.000000 0.000000 907.000000","animated: 100.000000 450.000000 0.000000 0.000000 0.000000 0.000000 0.249998 0.000000 100.000000","path: 150.000000 110.000000 0.000000 0.000000 0.000000 270.000000 0.000000 1.000000 150.000000","path_rel: 136.288986 365.578308 0.000000 0.000000 0.000000 135.000000 0.000000 0.641505 136.288986","outside: gone","alarmed: 26.000000 500.000000 0.000000 0.000000 0.000000 0.000000 0.000000 0.000000 26.000000","destroyed: gone" ]
-step.events = [ "0 alarmed begin","0 alarmed alarm1 2 0","0 alarmed step","1 overlap disc 703.000000 200.000000 720.000000","1 alarmed end","1 alarmed begin","1 alarmed step","2 overlap disc 706.000000 200.000000 720.000000","2 alarmed end","2 alarmed begin","2 alarmed alarm0 0","2 alarmed step","3 overlap disc 709.000000 200.000000 720.000000","source 3 x","4 outside outside 974.000000 500.000000","4 outside cleanup","4 overlap disc 712.000000 200.000000 720.000000","4 destroyed destroy","4 destroyed cleanup","4 destroyed after destroy 0","later 6","6 alarmed alarm0 0","7 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","source 7 x","8 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","9 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","10 alarmed alarm0 0","11 child child first","11 child wall 290.000000 210.000000 290.000000 210.000000 4.000000 0.000000 300.000000","source 11 x","12 child child first","12 child wall 290.000000 210.000000 290.000000 210.000000 4.000000 0.000000 300.000000","13 path_rel path end 156.568542 385.857849 1.000000 2.000000","14 alarmed alarm0 0","17 animation end 0.149999","18 alarmed alarm0 0","22 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 8.800000 0.000000","22 alarmed alarm0 0","23 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 9.200000 0.000000","24 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 9.599999 0.000000","26 path_rel path end 100.000000 400.000000 0.000000 2.000000","34 animation end 0.124999","37 path path end 150.000000 110.000000 1.000000 -1.000000","39 path_rel path end 156.568542 385.857849 1.000000 2.000000","52 path_rel path end 100.000000 400.000000 0.000000 2.000000","52 solid outside -9.766897 113.000000","52 solid cleanup","54 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.345433 -0.950885 300.000000","55 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.495947 -0.940762 300.000000","56 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.646434 -0.930903 300.000000","65 path_rel path end 156.568542 385.857849 1.000000 2.000000" ]
+step.events = [ "0 alarmed begin","0 alarmed alarm1 2 0","0 alarmed step","1 overlap disc 703.000000 200.000000 720.000000","1 alarmed end","1 alarmed begin","1 alarmed step","2 overlap disc 706.000000 200.000000 720.000000","2 alarmed end","2 alarmed begin","2 alarmed alarm0 0","2 alarmed step","3 overlap disc 709.000000 200.000000 720.000000","source 3 x","4 outside outside 974.000000 500.000000","4 outside cleanup","4 overlap disc 712.000000 200.000000 720.000000","4 destroyed destroy","4 destroyed cleanup","4 destroyed after destroy 0","later 6","6 alarmed alarm0 0","7 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","source 7 x","8 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","9 solid wall 292.000000 113.000000 292.000000 113.000000 7.000000 0.500000 300.000000","10 alarmed alarm0 0","11 child child first","11 child wall 290.000000 210.000000 290.000000 210.000000 4.000000 0.000000 300.000000","source 11 x","12 child child first","12 child wall 290.000000 210.000000 290.000000 210.000000 4.000000 0.000000 300.000000","13 path_rel path end 156.568542 385.857849 1.000000 24.000000","14 alarmed alarm0 0","17 animation end 0.149999","18 alarmed alarm0 0","22 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 8.800000 0.000000","22 alarmed alarm0 0","23 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 9.200000 0.000000","24 fall wall 421.000000 292.399994 421.000000 292.399994 1.000000 9.599999 0.000000","26 path_rel path end 100.000000 400.000000 0.000000 24.000000","34 animation end 0.124999","37 path path end 150.000000 110.000000 1.000000 -1.000000","39 path_rel path end 156.568542 385.857849 1.000000 24.000000","52 path_rel path end 100.000000 400.000000 0.000000 24.000000","52 solid outside -9.766897 113.000000","52 solid cleanup","54 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.345433 -0.950885 300.000000","55 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.495947 -0.940762 300.000000","56 gravity_dir wall 325.181702 117.444176 325.181702 117.444176 -9.646434 -0.930903 300.000000","65 path_rel path end 156.568542 385.857849 1.000000 24.000000" ]
 step.source = [3, 3, 0, 4]
 draw.sprite.plain = "..................../..................../..................../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..aaaaaaaabbbbbbbb../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..ccccccccdddddddd../..................../ aff0000ff b00ff00ff c0000ffff dffffffff"
 draw.sprite.half = "..................../aaaa................/aaaabbbbbcccccccc.../aaaabbbbbcccccccc.../aaaabbbbbcccccccc.../.bbbbbbbbcccccccc.../.bbbbbbbbcccccccc.../.bbbbbbbbcccccccc.../.bbbbbbbbcccccccc.../.bbbbbbbbcccccccc.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../.ddddddddaaaaaaaa.../..................../..................../ affffffff bff0000ff c00ff00ff d0000ffff"
@@ -1171,6 +1171,91 @@ draw.surface.removeback = "......../......../..aaaa../..aaaa../..aaaa../..aaaa..
 draw.surface.save = error
 draw.surface.set_buffer = "abcd/efgh/ a00081018 b20283038 c40485058 d60687078 e80889098 fa0a8b0b8 gc0c8d0d8 he0e8f0f8"
 draw.surface.formats = [1, "a/ ac864327f", 1, "a/ acc663377", 0, 0, 1, "a/ ac864327f", 1, "a/ ac80000ff", 1, "a/ ac864327f", 1, "a/ ac80000ff"]
+draw.copy.whole.plain = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.mask = "aaaaaaaaaa/aabbbbbbaa/aabbbbbbaa/aabbbbbbaa/aabbbbbbaa/aaaaaaaaaa/ a0000ff7f bff00007f"
+draw.copy.whole.mask_alpha = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff00007f cffff007f"
+draw.copy.whole.mask_none = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.whole.alpha_test = "aaaaaaaaaa/aabbbaaaaa/aabbbaaaaa/aabbbaaaaa/aabbbaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff"
+draw.copy.whole.fog = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f b00ff00ff c00ff003f"
+draw.copy.whole.depth_test = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.cull_clockwise = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.whole.cull_counter = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.stencil = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.whole.matrix = "aaaaaaaaaa/aaaaabbbcc/aaaaabbbcc/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.colour = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.blend = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.filter = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.plain = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.mask = "aaaaaaaaaa/aaaaaaaaaa/abbbbaaaaa/abbbbaaaaa/abbbbaaaaa/aaaaaaaaaa/ a0000ff7f bff00007f"
+draw.copy.part.mask_alpha = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff00007f cffff007f"
+draw.copy.part.mask_none = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.part.alpha_test = "aaaaaaaaaa/aaaaaaaaaa/abbaaaaaaa/abbaaaaaaa/abbaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff"
+draw.copy.part.fog = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f b00ff00ff c00ff003f"
+draw.copy.part.depth_test = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.cull_clockwise = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.part.cull_counter = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.stencil = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.part.matrix = "aaaaaaaaaa/aaaaaaaaaa/aaaabbccaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.colour = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.blend = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.filter = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.buffer.plain = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.mask = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.mask_alpha = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.mask_none = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.alpha_test = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.fog = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.depth_test = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.cull_clockwise = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.cull_counter = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.stencil = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.matrix = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.colour = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.blend = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.filter = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.place.outside = "abbbcccccc/abbbcccccc/abbbcccccc/cccccccccc/cccccccaaa/cccccccaaa/ aff0000ff bffff003f c0000ff7f"
+draw.copy.place.half = "abbbcccaaa/abbbcccaaa/abbbcccaaa/abbbcccaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.place.half_more = "aaaaaaaaaa/abbbcccaaa/abbbcccaaa/abbbcccaaa/abbbcccaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.place.half_negative = "aabbbccccc/aabbbccccc/aabbbccccc/aabbbccccc/cccccccccc/cccccccccc/ aff0000ff bffff003f c0000ff7f"
+draw.copy.place.part_half = "abbcaaaaaa/abbcaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.place.part_before = "aaaaaaaaaa/aaaaaaaaaa/aaabbbbbaa/aaabbbbbaa/aaabbbbbaa/aaabbbbbaa/ a0000ff7f bff0000ff"
+draw.copy.place.part_beyond = "aaaaaaaaaa/abbbbbbaaa/abbbbbbaaa/abbbbbbaaa/abbbbbbaaa/abbbbbbaaa/ a0000ff7f bffff003f"
+draw.copy.place.part_outside = "aabbbccccc/aabbbccccc/aabbbccccc/cccccccccc/ccccccccab/ccccccccab/ aff0000ff bffff003f c0000ff7f"
+draw.copy.place.part_negative_size = "aaaaaaaaaa/aaaaaaaaaa/aabccaaaaa/aabccaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.place.part_nothing = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.place.part_beyond_repeat = "aaaaaaaaaa/abbcccbaaa/abbcccbaaa/abbcccbaaa/abbcccbaaa/abbcccbaaa/ a0000ff7f bffff003f cff0000ff"
+draw.copy.place.part_far = "aaaaaaaaaa/abbbaaaaaa/abbbaaaaaa/abbbaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bffff003f"
+draw.copy.place.at_depth = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.place.missing = error
+draw.copy.place.missing_target = error
+draw.copy.place.part_missing = error
+draw.copy.place.part_missing_target = error
+draw.copy.place.buffer_missing = error
+draw.copy.place.buffer_none = error
+draw.copy.place.buffer_offset = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.place.buffer_offset_fits = "aaabbbbbaa/aaabbbbbaa/aaabbbbbaa/aaabbbbbaa/aaabbbbbaa/aaabbbbb../ aff0000ff bffff0040"
+draw.copy.place.buffer_short = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f"
+draw.copy.while_drawing = ["aaaa..bbbb/aaaa..bbbb/aaaa..bbbb/aaaa..bbbb/..bbbbcccd/..bbbbcccd/..bbbbcddd/..bbbbcddd/ affffffff bff00ffff cff0000ff d3f000010", bool 1]
+draw.copy.from_target = "aabbbb/aabccc/aabccc/aabccc/ a00ff00ff bff0000ff cffffffff"
+draw.copy.formats = ["aaabbbcccc/aaabbbcccc/aaabbbcccc/aaabbbcccc/cccccccccc/cccccccccc/ aff0000ff bffff0044 c0000ff7f", "aaabbbcccc/aaabbbcccc/aaabbbcccc/aaabbbcccc/cccccccccc/cccccccccc/ aff0000ff bffff003f c0000ff7f", "aaaaaabbbb/aaaaaabbbb/aaaaaabbbb/aaaaaabbbb/bbbbbbbbbb/bbbbbbbbbb/ aff0000ff b0000ff7f"]
+draw.copy.get.fixed_small = [40, 24, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 7]
+draw.copy.get.grow_small = [96, 96, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 63]
+draw.copy.get.grow_offset = [120, 102, int32 7, int32 0, int32 0, int32 0, int32 0, int32 0, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0]
+draw.copy.get.fixed_offset = [100, 99, int32 7, int32 7, int32 7, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 255, int32 7]
+draw.copy.get.fixed_exact = [96, 96, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 63]
+draw.copy.get.wrap_small = [40, 24, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 255, int32 0, int32 0, int32 255, int32 7]
+draw.copy.get.missing = ["error", "error"]
+draw.copy.format.r8 = "unsupported"
+draw.copy.format.rg8 = "unsupported"
+draw.copy.format.rgba4 = [16, int32 55, int32 198, 16, int32 0]
+draw.copy.format.r16 = [16, int32 70, int32 58, 16, int32 0]
+draw.copy.format.rgba16 = [64, int32 70, int32 58, int32 70, int32 54, int32 70, int32 50, int32 248, int32 55, 64, int32 0]
+draw.copy.format.r32 = [32, int32 201, int32 200, int32 72, int32 63, 32, int32 0]
+draw.copy.format.rgba32 = [128, int32 201, int32 200, int32 72, int32 63, int32 201, int32 200, int32 200, int32 62, int32 201, int32 200, int32 72, int32 62, int32 255, int32 254, int32 254, int32 62, 128, int32 0]
+draw.clear.mask = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ affa040bf"
+draw.clear.fog = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ affa040bf"
+draw.clear.stencil = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ affa040bf"
+draw.clear.scissor = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ affa040bf"
 draw.world.tile = "aaaaaaaabbbbbbbb.................ccccccccccccccc/aaaaaaaabbbbbbbbc.................cccccccccccccc/aaaaaaaabbbbbbbbcc.................ccccccccccccc/aaaaaaaabbbbbbbbccc.................cccccccccccc/aaaaaaaabbbbbbbbcccc.................ccccccccccc/aaaaaaaabbbbbbbbccccc.................cccccccccc/aaaaaaaabbbbbbbbcccccc.................ccccccccc/aaaaaaaabbbbbbbbccccccc.................cccccccc/aaaaaaaabbbbbbbbcccccccc.................ccccccc/aaaaaaaabbbbbbbbccccccccc.................cccccc/aaaaaaaabbbbbbbbcccccccccc.................ccccc/aaaaaaaabbbbbbbbccccccccccc.................cccc/aaaaaaaabbbbbbbbcccccccccccc.................ccc/aaaaaaaabbbbbbbbccccccccccccc.................cc/aaaaaaaabbbbbbbbcccccccccccccc.................c/aaaaaaaabbbbbbbbccccccccccccccc................./aaaaaaaaaaaaaaaaccccccccccccccc................./aaaaaaaaaaaaaaaacccccccccccccc................../aaaaaaaaaaaaaaaaccccccccccccc.................../aaaaaaaaaaaaaaaacccccccccccc..................../aaaaaaaaaaaaaaaaccccccccccc...................../aaaaaaaaaaaaaaaacccccccccc....................../aaaaaaaaaaaaaaaaccccccccc......................./aaaaaaaaaaaaaaaacccccccc......................../bbbbbbbbbbbbbbbbccccccc........................./bbbbbbbbbbbbbbbbcccccc........................../bbbbbbbbbbbbbbbbccccc.........................../bbbbbbbbbbbbbbbbcccc............................/bbbbbbbbbbbbbbbbccc............................./bbbbbbbbbbbbbbbbcc............................../bbbbbbbbbbbbbbbbc.............................../bbbbbbbbbbbbbbbb................................/ aff0000ff b00ff00ff c0000ffff"
 draw.world.tilemap = "aaaaaaaabbbbbbbb......................../aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/aaaaaaaabbbbbbbb....................aaaa/................cccccccc............aaaa/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/................cccccccc................/......................................../......................................../......................................../......................................../ aff0000ff b00ff00ff cffffffff"
 draw.world.matrix = "......................../......................../..aaaa................../..aaaa................../..aaaa......bbbbbbbbaaaa/..aaaa......bbbbbbbbaaaa/............bbbbbbbbaaaa/............bbbbbbbbaaaa/............ccccccccdddd/............ccccccccdddd/............ccccccccdddd/............ccccccccdddd/......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../ affffffff b00ff00ff cff0000ff d0000ffff"
@@ -1346,19 +1431,18 @@ net.big = 40012
 net.non_blocking = bool 1
 net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 ", "id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
 net.seen.raw_client = ["buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 size=2 type=3 "]
-net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=56525 port=26511 socket=1 type=1 "]
+net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=20456 port=26511 socket=1 type=1 "]
 net.seen.raw_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 server=1 size=6 type=3 "]
 net.seen.refused = []
-net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=56781 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=56781 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=57549 port=26510 socket=1 type=1 "]
+net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=20712 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=20712 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=22760 port=26510 socket=1 type=1 "]
 net.seen.server_peer = ["buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=3 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=6 type=3 ", "buffer=7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 tell 0 size 40000 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=40000 type=3 "]
 net.seen.udp = ["buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=127.0.0.1 port=some size=4 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=127.0.0.1 port=some size=6 type=3 "]
 net.seen.web = ["id=1 ip=::ffff:127.0.0.1 port=26513 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 size=4 type=3 "]
 net.seen.web_raw = ["id=1 ip=::ffff:127.0.0.1 port=26514 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 size=5 type=3 ", "buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 size=2 type=3 "]
-net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=57037 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=57037 port=26514 socket=1 type=2 "]
+net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=20968 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=20968 port=26514 socket=1 type=2 "]
 net.seen.web_raw_server_peer = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 server=10 size=5 type=3 ", "buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 server=10 size=3 type=3 "]
-net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=57293 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=57293 port=26513 socket=1 type=2 "]
+net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=21224 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=21224 port=26513 socket=1 type=2 "]
 net.seen.web_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 server=9 size=6 type=3 "]
-save.event.create = 1
 save.returns = undefined
 save.exists = 1
 save.load_returns = undefined

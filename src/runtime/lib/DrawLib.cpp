@@ -284,7 +284,15 @@ GMFN(surface_get_width) { return Value(static_cast<double>(G.surfaceWidth(I(0)))
 GMFN(surface_get_height) { return Value(static_cast<double>(G.surfaceHeight(I(0)))); }
 GMFN(surface_set_target) { return boolV(G.surfaceSetTarget(I(0))); }
 GMFN(surface_reset_target) { return boolV(G.surfaceResetTarget()); }
-GMFN(surface_copy) { G.surfaceCopy(I(0), D(1), D(2), I(3)); return Value(); }
+static bool canCopy(Runner& rt, int dest, int src) {
+    if (G.surfaceExists(dest) && G.surfaceExists(src)) return true;
+    rt.vm.error("Trying to use non-existing surface.");
+    return false;
+}
+GMFN(surface_copy) {
+    if (canCopy(rt, I(0), I(3))) G.surfaceCopy(I(0), I(1), I(2), I(3));
+    return Value();
+}
 GMFN(surface_resize) { G.surfaceResize(I(0), I(1), I(2)); return Value(); }
 GMFN(draw_surface) { G.drawSurface(I(0), D(1), D(2), 1, 1, 0, 0xFFFFFF, G.alpha); return Value(); }
 GMFN(draw_surface_ext) { G.drawSurface(I(0), D(1), D(2), D(3), D(4), D(5), C(6), D(7)); return Value(); }
@@ -305,7 +313,10 @@ GMFN(draw_surface_general) {  // (id, left, top, w, h, x, y, xscale, yscale, rot
     G.drawSurfaceGeneral(I(0), D(1), D(2), D(3), D(4), D(5), D(6), D(7), D(8), D(9), cols, D(14));
     return Value();
 }
-GMFN(surface_copy_part) { G.surfaceCopyPart(I(0), D(1), D(2), I(3), D(4), D(5), D(6), D(7)); return Value(); }
+GMFN(surface_copy_part) {
+    if (canCopy(rt, I(0), I(3))) G.surfaceCopyPart(I(0), I(1), I(2), I(3), I(4), I(5), I(6), I(7));
+    return Value();
+}
 GMFN(surface_get_target) { return refV(RefKind::Surface, G.surfaceGetTarget()); }
 GMFN(application_surface_draw_enable) { G.appSurfaceAutoDraw = B(0); return Value(); }
 GMFN(application_surface_enable) { G.appSurfaceEnabled = B(0); return Value(); }

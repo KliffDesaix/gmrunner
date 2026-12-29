@@ -6,7 +6,7 @@ for (var _i = 0; _i < array_length(_keys); _i++) {
     var _k = _keys[_i], _v = async_load[? _k];
     if (_k == "buffer") _v = text(_v, async_load[? "size"]) + "tell " + string(buffer_tell(_v)) + " size " + string(buffer_get_size(_v)) + " kind " + string(buffer_get_type(_v));
     else if (_k == "id" || _k == "socket") { _v = _v >= 0; if (_k == "socket" && async_load[? "type"] == network_type_connect) sock[$ _who + "_peer"] = async_load[? "socket"]; }
-    else if (_k == "port" && _v != 26510 && _v != 26511 && _v != 26512 && _v != 26513 && _v != 26514) _v = "some";
+    else if (_k == "port") _v = _v >= port && _v <= port + 4 ? 26510 + _v - port : "some";
     _s += _k + "=" + string(_v) + " ";
 }
 if (!variable_struct_exists(seen, _who)) seen[$ _who] = [];

@@ -28,7 +28,7 @@ function gmt_settings() {
         return [audio_get_master_gain(0), audio_get_listener_count(), audio_channel_num(32), audio_system_is_available(), audio_get_master_gain(1)];
     });
     gmt_check("set.defaults.other", function() {
-        return [http_get_connect_timeout(), font_add_get_enable_aa(), scheduler_resolution_get(), display_get_sleep_margin(), string(http_get_request_crossorigin()),
+        return [http_get_connect_timeout(), font_add_get_enable_aa(), scheduler_resolution_get(), display_get_sleep_margin(),  // (http_get_request_crossorigin takes GameMaker's macOS runner down)
             texture_is_ready(sprite_get_texture(spr_box, 0))];
     });
     gmt_check("set.gpu_state_map", function() {

@@ -44,6 +44,7 @@ function gmt_drawing() {
     gmt_draw_shapes();
     gmt_draw_text();
     gmt_draw_surfaces();
+    gmt_draw_copies();
     gmt_draw_world();
 }
 
@@ -243,6 +244,135 @@ function gmt_draw_surfaces() {
         return _r;
     });
     surface_free(global.surf);
+}
+
+// Copies between surfaces under every drawing setting that could get in their way.
+function gmt_copy_reset() {
+    gpu_set_blendmode(bm_normal); gpu_set_blendenable(true); gpu_set_blendequation(bm_eq_add); gpu_set_colorwriteenable(true, true, true, true); gpu_set_alphatestenable(false); gpu_set_alphatestref(0);
+    gpu_set_fog(false, c_black, 0, 1); gpu_set_ztestenable(false); gpu_set_zwriteenable(false); gpu_set_depth(0); gpu_set_cullmode(cull_noculling); gpu_set_texfilter(false); gpu_set_texrepeat(false);
+    gpu_set_stencil_enable(false); gpu_set_stencil_func(cmpfunc_always); gpu_set_stencil_ref(0); draw_set_colour(c_white); draw_set_alpha(1); matrix_set(matrix_world, matrix_build_identity());
+}
+
+// The 10 x 6 surface global.other after _func has copied to it from global.surf or global.bytes.
+function gmt_copied(_func, _state = undefined) {
+    global.other = surface_create(10, 6); surface_set_target(global.other); draw_clear_alpha(c_blue, 0.5); surface_reset_target();
+    var _b = buffer_create(10 * 6 * 4, buffer_fixed, 1);
+    try { if (!is_undefined(_state)) _state(); _func(); }
+    finally { gmt_copy_reset(); }
+    buffer_get_surface(_b, global.other, 0); surface_free(global.other);
+    return gmt_pic_text(_b, 10, 6);
+}
+
+function gmt_draw_copies() {
+    global.surf = surface_create(6, 4); surface_set_target(global.surf); draw_clear_alpha(c_red, 1); gpu_set_blendenable(false); draw_sprite_ext(spr_white, 0, 3, 0, 1, 1, 0, c_yellow, 0.25); gpu_set_blendenable(true); surface_reset_target();
+    global.bytes = buffer_create(10 * 6 * 4, buffer_fixed, 1); for (var _i = 0; _i < 60; _i++) buffer_write(global.bytes, buffer_u32, _i % 10 < 5 ? $ff0000ff : $4000ffff);
+    global.copies = [
+        ["whole", function() { surface_copy(global.other, 2, 1, global.surf); }],
+        ["part", function() { surface_copy_part(global.other, 1, 2, global.surf, 1, 1, 4, 3); }],
+        ["buffer", function() { buffer_set_surface(global.bytes, global.other, 0); }]];
+    global.states = [
+        ["plain", function() {}],
+        ["mask", function() { gpu_set_colorwriteenable(true, false, true, false); }],
+        ["mask_alpha", function() { gpu_set_colorwriteenable(true, true, true, false); }],
+        ["mask_none", function() { gpu_set_colorwriteenable(false, false, false, false); }],
+        ["alpha_test", function() { gpu_set_alphatestenable(true); gpu_set_alphatestref(108); }],
+        ["fog", function() { gpu_set_fog(true, c_lime, 0, 1); }],
+        ["depth_test", function() { gpu_set_ztestenable(true); gpu_set_zwriteenable(true); gpu_set_zfunc(cmpfunc_never); }],
+        ["cull_clockwise", function() { gpu_set_cullmode(cull_clockwise); }],
+        ["cull_counter", function() { gpu_set_cullmode(cull_counterclockwise); }],
+        ["stencil", function() { gpu_set_stencil_enable(true); gpu_set_stencil_func(cmpfunc_never); gpu_set_stencil_ref(1); }],
+        ["matrix", function() { matrix_set(matrix_world, matrix_build(3, 1, 0, 0, 0, 0, 1, 0.5, 1)); }],
+        ["colour", function() { draw_set_colour(c_lime); draw_set_alpha(0.5); }],
+        ["blend", function() { gpu_set_blendmode(bm_add); gpu_set_blendequation(bm_eq_subtract); }],
+        ["filter", function() { gpu_set_texfilter(true); gpu_set_texrepeat(true); }]];
+    for (var _c = 0; _c < 3; _c++) for (var _s = 0; _s < array_length(global.states); _s++) {
+        global.one = global.copies[_c][1]; global.two = global.states[_s][1];
+        gmt_check("draw.copy." + global.copies[_c][0] + "." + global.states[_s][0], function() { return gmt_copied(global.one, global.two); });
+    }
+    gpu_set_zfunc(cmpfunc_lessequal);
+    // Where copies land, and what is left out.
+    global.places = [
+        ["outside", function() { surface_copy(global.other, -2, -1, global.surf); surface_copy(global.other, 7, 4, global.surf); }],
+        ["half", function() { surface_copy(global.other, 1.5, 0.5, global.surf); }],
+        ["half_more", function() { surface_copy(global.other, 1.75, 1.25, global.surf); }],
+        ["half_negative", function() { surface_copy(global.other, -1.5, -0.75, global.surf); }],
+        ["part_half", function() { surface_copy_part(global.other, 1.5, 0.75, global.surf, 1.5, 0.5, 3.5, 2.5); }],
+        ["part_before", function() { surface_copy_part(global.other, 3, 2, global.surf, -2, -1, 5, 4); }],
+        ["part_beyond", function() { surface_copy_part(global.other, 1, 1, global.surf, 4, 2, 6, 6); }],
+        ["part_outside", function() { surface_copy_part(global.other, -1, -1, global.surf, 0, 0, 6, 4); surface_copy_part(global.other, 8, 4, global.surf, 2, 0, 4, 4); }],
+        ["part_negative_size", function() { surface_copy_part(global.other, 5, 4, global.surf, 5, 3, -3, -2); }],
+        ["part_nothing", function() { surface_copy_part(global.other, 1, 1, global.surf, 1, 1, 0, 2); }],
+        ["part_beyond_repeat", function() { gpu_set_texrepeat(true); surface_copy_part(global.other, 1, 1, global.surf, 4, 2, 6, 6); }],
+        ["part_far", function() { surface_copy_part(global.other, 1, 1, global.surf, 40, 2, 3, 3); }],
+        ["at_depth", function() { gpu_set_depth(-20000); surface_copy(global.other, 2, 1, global.surf); }],
+        ["missing", function() { surface_copy(global.other, 0, 0, 9999); }],
+        ["missing_target", function() { surface_copy(9999, 0, 0, global.surf); }],
+        ["part_missing", function() { surface_copy_part(global.other, 0, 0, 9999, 0, 0, 4, 4); }],
+        ["part_missing_target", function() { surface_copy_part(9999, 0, 0, global.surf, 0, 0, 4, 4); }],
+        ["buffer_missing", function() { buffer_set_surface(global.bytes, 9999, 0); }],
+        ["buffer_none", function() { buffer_set_surface(9999, global.other, 0); }],
+        ["buffer_offset", function() { buffer_set_surface(global.bytes, global.other, 8); }],
+        ["buffer_offset_fits", function() { buffer_resize(global.bytes, 248); buffer_set_surface(global.bytes, global.other, 8); buffer_resize(global.bytes, 240); }],
+        ["buffer_short", function() { var _b = buffer_create(12 * 4, buffer_fixed, 1); buffer_fill(_b, 0, buffer_u32, $ff00ff00, 48); buffer_set_surface(_b, global.other, 0); buffer_delete(_b); }]];
+    for (var _p = 0; _p < array_length(global.places); _p++) {
+        global.one = global.places[_p][1];
+        gmt_check("draw.copy.place." + global.places[_p][0], function() { return gmt_copied(global.one); });
+    }
+    // A copy in the middle of drawing leaves the target, its settings and the copied surface alone.
+    gmt_check("draw.copy.while_drawing", function() {
+        global.other = surface_create(6, 4);
+        var _r = [gmt_pic(10, 8, function() {
+            draw_sprite(spr_white, 0, 0, 0); gpu_set_colorwriteenable(true, false, true, true); matrix_set(matrix_world, matrix_build(2, 0, 0, 0, 0, 0, 1, 1, 1));
+            surface_copy(global.other, 0, 0, global.surf); draw_sprite(spr_white, 0, 4, 0); surface_copy_part(global.other, 0, 2, global.surf, 2, 0, 4, 2); draw_sprite(spr_white, 0, 0, 4);
+            gpu_set_colorwriteenable(true, true, true, true); draw_surface(global.other, 2, 4);
+        }), surface_get_target() == application_surface];
+        surface_free(global.other); return _r;
+    });
+    gmt_check("draw.copy.from_target", function() {
+        global.other = surface_create(6, 4);
+        var _r = gmt_pic(6, 4, function() { draw_clear(c_red); draw_sprite(spr_white, 0, 1, 1); surface_copy(global.other, 0, 0, surface_get_target()); draw_clear(c_lime); draw_surface_part(global.other, 0, 0, 4, 4, 2, 0); });
+        surface_free(global.other); return _r;
+    });
+    gmt_check("draw.copy.formats", function() {
+        var _r = [], _f = [surface_rgba4unorm, surface_rgba16float, surface_r32float];
+        for (var _i = 0; _i < 3; _i++) {
+            var _s = surface_create(6, 4, _f[_i]); surface_copy(_s, 0, 0, global.surf); global.two = _s;
+            array_push(_r, gmt_copied(function() { surface_copy(global.other, 0, 0, global.two); })); surface_free(_s);
+        }
+        return _r;
+    });
+    // Reading a surface into buffers that are too small, too, and surfaces with other pixel sizes.
+    global.kinds = [["fixed_small", buffer_fixed, 40, 0], ["grow_small", buffer_grow, 1, 0], ["grow_offset", buffer_grow, 1, 6], ["fixed_offset", buffer_fixed, 100, 3], ["fixed_exact", buffer_fixed, 96, 0], ["wrap_small", buffer_wrap, 40, 0]];
+    for (var _k = 0; _k < array_length(global.kinds); _k++) {
+        global.one = global.kinds[_k];
+        gmt_check("draw.copy.get." + global.one[0], function() {
+            var _b = buffer_create(global.one[2], global.one[1], 1); buffer_fill(_b, 0, buffer_u8, 7, global.one[2]); buffer_get_surface(_b, global.surf, global.one[3]);
+            var _r = [buffer_get_size(_b), buffer_tell(_b)]; for (var _i = 0; _i < min(12, buffer_get_size(_b)); _i++) array_push(_r, buffer_peek(_b, _i, buffer_u8));
+            array_push(_r, buffer_peek(_b, buffer_get_size(_b) - 1, buffer_u8)); buffer_delete(_b); return _r;
+        });
+    }
+    gmt_check("draw.copy.get.missing", function() { var _b = buffer_create(4, buffer_grow, 1), _r = [gmt_try(function() { global.two = buffer_create(4, buffer_grow, 1); buffer_get_surface(global.two, 9999, 0); return buffer_get_size(global.two); }), gmt_try(function() { buffer_get_surface(9999, global.surf, 0); return 1; })]; buffer_delete(_b); buffer_delete(global.two); return _r; });
+    global.kinds = [["r8", surface_r8unorm, 1], ["rg8", surface_rg8unorm, 2], ["rgba4", surface_rgba4unorm, 2], ["r16", surface_r16float, 2], ["rgba16", surface_rgba16float, 8], ["r32", surface_r32float, 4], ["rgba32", surface_rgba32float, 16]];
+    for (var _k = 0; _k < array_length(global.kinds); _k++) {
+        global.one = global.kinds[_k];
+        gmt_check("draw.copy.format." + global.one[0], function() {
+            if (!surface_format_is_supported(global.one[1])) return "unsupported";
+            var _s = surface_create(4, 2, global.one[1]), _b = buffer_create(1, buffer_grow, 1), _r = [];
+            surface_set_target(_s); draw_clear_alpha(make_colour_rgb(200, 100, 50), 0.5); surface_reset_target();
+            buffer_get_surface(_b, _s, 0); array_push(_r, buffer_get_size(_b)); for (var _i = 0; _i < min(global.one[2], buffer_get_size(_b)); _i++) array_push(_r, buffer_peek(_b, _i, buffer_u8));
+            var _size = 8 * global.one[2]; buffer_resize(_b, _size); buffer_fill(_b, 0, buffer_u8, 0, _size); buffer_set_surface(_b, _s, 0); buffer_resize(_b, 1); buffer_get_surface(_b, _s, 0);
+            array_push(_r, buffer_get_size(_b), buffer_peek(_b, 0, buffer_u8)); buffer_delete(_b); surface_free(_s); return _r;
+        });
+    }
+    // Clearing isn't a copy: what of the settings counts there?
+    global.states = [
+        ["mask", function() { gpu_set_colorwriteenable(true, false, true, false); }], ["fog", function() { gpu_set_fog(true, c_lime, 0, 1); }],
+        ["stencil", function() { gpu_set_stencil_enable(true); gpu_set_stencil_func(cmpfunc_never); gpu_set_stencil_ref(1); }], ["scissor", function() { gpu_set_scissor(2, 1, 5, 3); }]];
+    for (var _s = 0; _s < array_length(global.states); _s++) {
+        global.two = global.states[_s][1];
+        gmt_check("draw.clear." + global.states[_s][0], function() { return gmt_copied(function() { surface_set_target(global.other); global.two(); draw_clear_alpha(c_orange, 0.75); surface_reset_target(); }); });
+    }
+    gmt_copy_reset(); buffer_delete(global.bytes); surface_free(global.surf);
 }
 
 // Tiles, layers, depth, matrices and cameras.

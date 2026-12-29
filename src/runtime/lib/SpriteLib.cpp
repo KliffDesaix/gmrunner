@@ -701,26 +701,28 @@ GMFN(surface_getpixel_ext) {  // colour with alpha in the top byte
                                      static_cast<uint32_t>(px[3]) << 24));
 }
 // buffer_get_surface(buffer, surface, offset) (GMS 1.4: buffer, surface, mode, offset, modulo)
+static size_t surfaceBufferOffset(Value* args, int argc) {
+    return static_cast<size_t>(std::max(0, argc >= 5 ? I(3) : I(2)));
+}
+static bool surfaceAndBuffer(Runner& rt, const char* function, Value* args, int argc) {
+    if (G.surfaceExists(I(1)) && bufferBytes(I(0))) return true;
+    if (!G.surfaceExists(I(1))) rt.vm.error("surface does not exist " + std::to_string(I(1)));
+    else rt.vm.error(std::string(function) + ": buffer " + std::to_string(I(0)) + " does not exist");
+    return false;
+}
 GMFN(buffer_get_surface) {
-    std::vector<uint8_t>* b = bufferBytes(I(0));
-    int surf = I(1);
-    if (!b || !G.surfaceExists(surf)) return Value();
+    if (!surfaceAndBuffer(rt, "buffer_get_surface", args, argc)) return Value();
     std::vector<uint8_t> px;
-    G.readSurface(surf, 0, 0, G.surfaceWidth(surf), G.surfaceHeight(surf), px);
-    size_t off = static_cast<size_t>(std::max(0, argc >= 5 ? I(3) : I(2)));
-    if (b->size() < off + px.size()) b->resize(off + px.size());
-    std::memcpy(b->data() + off, px.data(), px.size());
+    G.readSurfacePixels(I(1), px);
+    bufferWriteRows(I(0), surfaceBufferOffset(args, argc), px, G.surfaceRowBytes(I(1)));
     return Value();
 }
 GMFN(buffer_set_surface) {
-    std::vector<uint8_t>* b = bufferBytes(I(0));
-    int surf = I(1);
-    if (!b || !G.surfaceExists(surf)) return Value();
-    int w = G.surfaceWidth(surf), h = G.surfaceHeight(surf);
-    size_t off = static_cast<size_t>(std::max(0, argc >= 5 ? I(3) : I(2)));
-    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4, 0);
-    if (off < b->size()) std::memcpy(px.data(), b->data() + off, std::min(px.size(), b->size() - off));
-    G.writeSurface(surf, px.data(), w, h);
+    if (!surfaceAndBuffer(rt, "buffer_set_surface", args, argc)) return Value();
+    // GameMaker leaves the surface alone when the buffer holds less than all of it.
+    const std::vector<uint8_t>& b = *bufferBytes(I(0));
+    size_t off = surfaceBufferOffset(args, argc), size = G.surfaceRowBytes(I(1)) * G.surfaceHeight(I(1));
+    if (off + size <= b.size()) G.writeSurfacePixels(I(1), b.data() + off);
     return Value();
 }
 GMFN(surface_save) {
