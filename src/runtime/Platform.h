@@ -19,6 +19,7 @@ public:
     enum class WindowFlag { Border, Resizable, OnTop, Visible };
     virtual void windowPosition(int& x, int& y) const { x = y = 0; }
     virtual void setWindowPosition(int, int) {}
+    virtual void minimize(bool) {}  // or restore
     virtual void setWindowSizeLimits(int /*minW*/, int /*minH*/, int /*maxW*/, int /*maxH*/) {}
     virtual void setWindowFlag(WindowFlag, bool) {}
     virtual void setCursorVisible(bool) {}

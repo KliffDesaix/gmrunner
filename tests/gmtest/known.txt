@@ -1,0 +1,41 @@
+# Results that differ from GameMaker's on purpose, "name: why". tools/gmtest.sh doesn't compare these.
+map.json_decode_invalid: ids count from 0; GameMaker's runner starts with maps of its own
+map.json_decode_empty: the same
+str.last_pos_ext: GameMaker reads outside the text for a start position before it
+random.shuffles: ds_list_shuffle and array_shuffle draw in an order that isn't known
+random.grid_shuffle: the same for ds_grid_shuffle
+colour.make: components below 0 depend on the processor in GameMaker
+ini.parse: GameMaker's macOS runner loses keys next to comments and empty values; gmRunner keeps them
+dir.create: file_exists of a folder is 1 only on macOS
+name.parts: filename_drive returns the whole path only on macOS
+name.parts_windows: the same
+# GameMaker stops with an error or crashes here, gmRunner goes on
+set.defaults.audio: GameMaker's macOS runner stops
+set.cameras: the same
+small.secure: the same
+inst.change: instance_change is an error in projects made since 2026 unless an option allows it
+obj.get: GameMaker's macOS runner stops
+layer.text: the same
+draw.sprite.outside: drawing sprite -1 is an error in GameMaker
+draw.sprite.alpha_from: GameMaker's macOS runner stops
+draw.surface.save: the same
+# Follow from inst.change: GameMaker's stopped test leaves an instance behind
+inst.with_order: the instance left behind by inst.change
+inst.with_other: the same
+inst.deactivate: the same
+inst.deactivate_layer: the same
+collide.targets.nearest: the same
+# Differences that are GameMaker's own or depend on the machine
+small.sprites: sprite_get_tpe counts its texture pages differently
+layer.sprite_create: GameMaker still lists the element it has just destroyed
+collide.targets.lists: an unordered list has no fixed order
+mask.runtime: one pixel after sprite_set_offset
+phys.room_body: the order of `with` over two bodies in a physics room
+net.seen.client: the order when a socket number is used again
+net.seen.late: the same
+net.seen.server: other_port is a new number in every run
+net.seen.raw_server: the same
+draw.shape.button: GameMaker's macOS runner draws the button garbled
+draw.text.default_picture: the built-in font is another typeface
+draw.surface.formats: which formats exist depends on the graphics driver
+draw.world.getpixel: GameMaker reads the screen before its last batch is drawn

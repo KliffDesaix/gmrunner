@@ -309,7 +309,7 @@ int runOnce(int argc, char** argv) {
         if (opt.smoke) rt->vm.loopLimit = 20000000;  // also guards start-up code (global scripts)
         rt->audioOutput = !opt.recordAudio.empty();  // --record-audio mixes in the main loop
         rt->start(!opt.headless);
-        rt->gfx->presentLinear = opt.linear;
+        rt->gfx->presentLinear |= opt.linear;
         rt->gfx->presentIntegerScale = opt.integerScale;
         rt->gfx->presentRotation = opt.rotate;
         rt->gfx->screenOverlay = [&input](Renderer& r, int w, int h) {

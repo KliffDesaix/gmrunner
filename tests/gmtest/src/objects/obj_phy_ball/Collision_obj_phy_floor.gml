@@ -1,0 +1,1 @@
+if (array_length(global.events) < 12) array_push(global.events, string(obj_run_physics.steps) + " floor " + string(phy_collision_points) + " " + gmt_nums([phy_collision_x[0], phy_collision_y[0], phy_col_normal_x[0], phy_col_normal_y[0], phy_linear_velocity_y, x, y]));

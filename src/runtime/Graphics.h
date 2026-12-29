@@ -49,6 +49,7 @@ public:
     double guiHeight() const;
     void windowToGui(double wx, double wy, double& gx, double& gy) const;
     bool appSurfaceAutoDraw = true;
+    bool drawEventsEnabled = true;  // draw_enable_drawevent
     bool appSurfaceEnabled = true;  // application_surface_enable (drawing still goes through it)
     // A pointer drawn over the presented frame (window coordinates), for the stick-driven
     // virtual mouse on consoles; set by the host each frame.
@@ -82,7 +83,7 @@ public:
     void setFog(bool on, uint32_t color);
     // gpu_push_state / gpu_pop_state / gpu_get_*: the GPU state GameMaker tracks.
     struct GpuState {
-        int blendSrc, blendDst, blendSrcA, blendDstA, blendMode;
+        int blendSrc, blendDst, blendSrcA, blendDstA;
         bool alphaBlend, alphaTest;
         double alphaRef;
         bool colorMask[4];
@@ -92,11 +93,13 @@ public:
         bool zTest, zWrite;
         int zFunc, cull;
         int blendEq, blendEqA;
+        bool repeat;
+        double fogStart, fogEnd;
     };
     GpuState gpuState() const;
     void setGpuState(const GpuState& s);
     std::vector<GpuState> gpuStack;
-    int blendMode() const { return blendMode_; }
+    int blendMode() const;
     int blendSrc() const { return blendSrc_; }
     int blendDst() const { return blendDst_; }
     int blendSrcAlpha() const { return blendSrcA_; }
@@ -105,6 +108,7 @@ public:
     bool alphaTestOn() const { return alphaTest_; }
     double alphaTestRef() const { return alphaRef_; }
     const bool* colorMask() const { return colorMask_; }
+    double fogStart = 0, fogEnd = 1;  // recorded: fog here is one colour, however far away
     bool fogOn() const { return fogOn_; }
     uint32_t fogColor() const { return fogColor_; }
     bool texFilter() const { return texFilter_; }
@@ -159,7 +163,7 @@ public:
     // gpu_get_depth reports otherwise (the layer or instance being drawn).
     double drawZ = 0, drawDepth = 0;
     bool drawZSet = false;
-    int texMipEnable = 0;  // gpu_set_tex_mip_enable: recorded (mipmaps aren't generated)
+    int texMipEnable = 2;  // gpu_set_tex_mip_enable: recorded (mipmaps aren't generated)
     int spriteFrame(int sprite, double subimg) const;
 
     // ---- primitives
@@ -168,6 +172,8 @@ public:
     void drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a);
     void drawEllipse(double x1, double y1, double x2, double y2, bool outline, uint32_t c1, uint32_t c2, double a);
     void drawPoint(double x, double y, uint32_t c, double a);
+    void drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a);
+    void drawPolyline(const std::vector<Vertex>& points);  // one-pixel lines from point to point
     void primitiveBegin(int kind, int texture = -1);
     void primitiveVertex(double x, double y, uint32_t c, double a, double u = 0, double v = 0);
     void primitiveEnd();
@@ -204,7 +210,8 @@ public:
     double stringHeight(const std::string& s, double sep = -1, double w = -1);
 
     // ---- surfaces
-    int surfaceCreate(int w, int h);
+    int surfaceCreate(int w, int h, int format = Renderer::RGBA8);
+    int surfaceFormat(int id) const { return surfaceExists(id) ? r_.targetFormat(surfaces_[id]) : -1; }
     void surfaceFree(int id);
     bool surfaceExists(int id) const;
     int surfaceWidth(int id) const;
@@ -226,15 +233,17 @@ public:
     void surfaceCopyPart(int dest, double x, double y, int src, double left, double top, double w, double h);
     int surfaceGetTarget() const;  // the GML surface being drawn to, -1 for the window
     // Tile maps: the tileset's current animation frame, one tile, and a whole tile map at a position.
-    int tilesetFrame(int tileset) const;
     void drawTileData(int tileset, uint32_t data, int frame, double x, double y, uint32_t col, double a);
     void drawTilemapAt(const struct LayerElement& e, double x, double y);
 
     // GML texture handles (sprite_get_texture, surface_get_texture): a texture page index, or
-    // kSurfaceTexBase + surface id; -1 is "no texture".
-    static constexpr int kSurfaceTexBase = 1 << 20;
+    // kSurfaceTexBase + surface id, or kItemTexBase + texture page item for a sprite's or tile set's
+    // texture (its page, with draw_vertex_texture's coordinates across the item); -1 is "no texture".
+    static constexpr int kSurfaceTexBase = 1 << 20, kItemTexBase = 1 << 24;
     bool textureInfo(double handle, uint32_t& tex, int& w, int& h);
     int spriteTexture(int sprite, double subimg) const;
+    // The pixels (RGBA, srcW x srcH) of a texture page item, from the page's file.
+    std::vector<uint8_t> itemPixels(int tpag);
     // sprite_get_uvs: page UVs (left, top, right, bottom), trimmed x/y offset, kept width/height ratio.
     bool spriteUVs(int sprite, double subimg, double (&out)[8]) const;
     // vertex_submit: raw vertices in a GameMaker vertex format, with a texture handle (-1 = none).
@@ -310,6 +319,8 @@ private:
     void drawTpagPart(int tpag, double left, double top, double w, double h, double x, double y, double xs,
                       double ys, double rot, uint32_t col, double a, double ox = 0, double oy = 0);
     void drawLayer(int32_t layerId, uint32_t drawSubtype);
+    void drawParticleElement(const LayerElement& e);
+    void drawTextElement(const LayerElement& e);
     void drawBackgroundElement(const struct Layer& L, const struct LayerElement& e);
     void drawTilemap(const struct Layer& L, const struct LayerElement& e);
     void drawTexRect(uint32_t tex, int texW, int texH, double sx, double sy, double sw, double sh, double lx,
@@ -408,23 +419,24 @@ private:
     int curTargetW_ = 0, curTargetH_ = 0;
     double projX_ = 0, projY_ = 0, projW_ = 0, projH_ = 0, projAngle_ = 0;
     int shader_ = -1;
-    int blendSrc_ = 5, blendDst_ = 6, blendSrcA_ = 5, blendDstA_ = 6, blendMode_ = 0;
+    int blendSrc_ = 5, blendDst_ = 6, blendSrcA_ = 5, blendDstA_ = 6;
     std::vector<Vertex> tris_;  // drawTpagTriangles' vertices
     bool alphaBlend_ = true;
-    int blendEq_ = 0x8006, blendEqA_ = 0x8006;
+    int blendEq_ = 1, blendEqA_ = 1;  // bm_eq_*: 1 add, 2 max, 3 subtract, 4 min, 5 reverse subtract
     bool alphaTest_ = false;
     double alphaRef_ = 0;
     bool colorMask_[4] = {true, true, true, true};
     bool fogOn_ = false;
     uint32_t fogColor_ = 0;
     bool texFilter_ = false;
-    bool zTest_ = false, zWrite_ = false;
+    bool zTest_ = false, zWrite_ = true;
     int zFunc_ = 4, cull_ = 0;
     bool customMats_ = false;
     std::array<float, 16> customView_{}, customProj_{};
     // primitive under construction
     int primKind_ = 0;
     uint32_t primTex_ = 0;
+    float primUv_[4] = {0, 0, 1, 1};  // where the texture is on its page: left, top, width, height
     std::vector<Vertex> prim_;
     // last presented frame placement on the real screen (for mouse mapping)
     double presX_ = 0, presY_ = 0, presW_ = 1, presH_ = 1;

@@ -1,0 +1,1 @@
+if (array_length(global.events) < 40 && x < 250) array_push(global.events, string(obj_run_physics.steps) + " crate " + string(phy_collision_points) + " " + gmt_nums([phy_collision_x[0], phy_collision_y[0]]));

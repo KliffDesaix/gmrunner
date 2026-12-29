@@ -141,6 +141,7 @@ const Component kComponents[] = {
     {"SDL2", "zlib License", "SDL2.txt"},
     {"GameMaker HTML5 runner (YoYo Games)", "Apache License 2.0", "gamemaker-html5.txt"},
     {"stb_image, stb_truetype, stb_vorbis", "MIT License or public domain", "stb.txt"},
+    {"LiquidFun (Box2D)", "zlib License", "liquidfun.txt"},
     {"Liberation Fonts", "SIL Open Font License 1.1", "liberation-fonts.txt"},
     {"libnx", "ISC License", "libnx.txt"},
     {"Mesa", "MIT License and others", "mesa.txt"},

@@ -27,6 +27,11 @@ struct GeneralInfo {
     std::vector<int32_t> roomOrder;
     bool gms2 = false;   // GEN8 major >= 2
     bool gms23 = false;  // GameMaker Studio 2.3+ (functions, structs, sequences)
+    // Fractional bounding boxes for collisions (2022.1+ without the "collision compatibility" option).
+    bool exactCollisions = false;
+    // Shapes at their plain coordinates (GameMaker LTS 2026 without "legacy primitive drawing")
+    // instead of whole pixels with both corners included.
+    bool plainShapes = false;
     float gms2Fps = 0;   // GMS2 game speed (rooms no longer carry it)
 };
 
@@ -38,7 +43,9 @@ enum OptionFlags : uint64_t {
     OPT_SIZEABLE = 0x20,
     OPT_UNINIT_VARS_ZERO = 0x400000,     // "treat uninitialized variables as 0"
     OPT_CREATE_BEFORE_CODE = 0x800000,   // Create event runs before instance creation code
+    OPT_COLLISION_COMPAT = 0x8000000,    // collisions with rounded boxes, as before 2022.1
     OPT_COPY_ON_WRITE = 0x20000000,      // "enable copy on write" for arrays (GMS 2.3+)
+    OPT_LEGACY_SHAPES = 0x800000000ull,  // "legacy primitive drawing"
 };
 
 struct Options {
@@ -86,7 +93,7 @@ struct Sprite {
     int32_t marginLeft = 0, marginRight = 0, marginBottom = 0, marginTop = 0;
     bool transparent = false, smooth = false, preload = false;
     uint32_t bboxMode = 0;
-    bool sepMasks = false;
+    uint32_t colKind = 0;           // GMS2: collides with its box (0), its mask (1) or its turned box (2)
     int32_t originX = 0, originY = 0;
     bool unsupportedType = false;   // SWF sprites, and skeleton sprites in formats not read
     int32_t skeleton = -1;          // skeleton sprites: index into DataWin::skeletons
@@ -95,7 +102,7 @@ struct Sprite {
     uint32_t playbackSpeedType = 1;
     NineSlice nineSlice;
     std::vector<int32_t> frames;    // indices into DataWin::tpag
-    std::vector<const uint8_t*> masks;  // 1bpp, ((width+7)/8) bytes per row
+    std::vector<const uint8_t*> masks;  // 1bpp, ((width+7)/8) bytes per row, all of the image
 };
 
 // A skeleton sprite's data as stored (read by the skeleton module, runtime/SkeletonSprites.h);
@@ -115,6 +122,8 @@ struct Background {  // GMS2: tileset
     // GMS2 tileset layout
     uint32_t tileWidth = 0, tileHeight = 0, borderX = 0, borderY = 0, columns = 0;
     uint32_t framesPerTile = 1, tileCount = 0;
+    uint32_t separationX = 0, separationY = 0;  // between the tiles in the tile set's sprite
+    int32_t sprite = -1;                        // that sprite, where the game has it (collision shapes)
     int64_t frameTime = 0;  // microseconds per animation frame
     std::vector<uint32_t> tileIds;  // tileCount * framesPerTile
 };
@@ -155,7 +164,7 @@ struct AudioBlob {
 struct PathPoint { float x, y, speed; };
 struct Path {
     std::string_view name;
-    bool smooth = false, closed = false;
+    bool smooth = false, closed = true;
     uint32_t precision = 4;
     std::vector<PathPoint> points;
 };
@@ -187,7 +196,15 @@ struct GameObject {
     bool persistent = false;
     int32_t parent = -100;  // -100 = no parent
     int32_t mask = -1;
+    // Physics properties; the shape's points are relative to the sprite's top left corner.
     bool physics = false;
+    struct Physics {
+        bool sensor = false, awake = true, kinematic = false;
+        int32_t shape = 0;  // 0 circle, 1 box, 2 polygon
+        float density = 0, restitution = 0, linearDamping = 0, angularDamping = 0, friction = 0;
+        int32_t group = 0;
+        std::vector<std::pair<float, float>> points;
+    } phys;
     bool managed = true;  // GMS 2022.5+
     std::array<std::vector<EventHandler>, EV_COUNT> events;
 };
@@ -243,6 +260,19 @@ struct RoomParticleSystem {
     float rotation;
 };
 
+// A text placed on an asset layer (2024+).
+struct RoomText {
+    std::string_view name;
+    int32_t x, y, font;
+    float scaleX, scaleY, rotation;
+    uint32_t color;  // ABGR
+    float originX, originY;
+    std::string_view text;
+    int32_t align;  // horizontal in the low byte, vertical in the next
+    float charSpacing, lineSpacing, frameW, frameH;
+    bool wrap;
+};
+
 struct RoomSpriteAsset {
     std::string_view name;
     int32_t sprite;
@@ -278,6 +308,7 @@ struct RoomLayer {
     std::vector<RoomSpriteAsset> sprites;
     std::vector<RoomSpriteAsset> sequences;  // same layout; `sprite` is the sequence
     std::vector<RoomParticleSystem> particleSystems;  // 2023.2+
+    std::vector<RoomText> texts;                      // 2024+
     // Layer effect (2022.1+): filter type (e.g. "_filter_tintfilter") and its parameters as text.
     bool fxEnabled = false;
     std::string_view fxType;
@@ -292,6 +323,8 @@ struct Room {
     bool drawBgColor = true;
     int32_t creationCode = -1;
     uint32_t flags = 0;
+    bool physicsWorld = false;
+    float physicsGravityX = 0, physicsGravityY = 10, physicsPixToMetres = 0.1f;
     std::vector<RoomBackground> backgrounds;
     std::vector<RoomView> views;
     std::vector<RoomInstance> instances;
@@ -413,6 +446,8 @@ struct PsEmitter {
 struct PsSystem {
     std::string_view name;
     int32_t originX = 0, originY = 0, drawOrder = 0;
+    bool deleted = false;
+    std::vector<int32_t> added;  // particle_add: its emitters (ParticleStore::addedEmitters)
     bool globalSpace = false;
     std::vector<int32_t> emitters;
 };
@@ -484,6 +519,15 @@ public:
     std::vector<Variable> variables;
     std::vector<Function> functions;
     std::vector<CodeLocals> codeLocals;
+    struct ExtensionOption {
+        std::string_view name, value;
+        uint32_t kind = 2;  // 0 yes/no, 1 number, 2 text
+    };
+    struct Extension {
+        std::string_view name, version;
+        std::vector<ExtensionOption> options;
+    };
+    std::vector<Extension> extensions;
     struct ExtensionFunction {
         std::string_view name;
         uint32_t returnType = 2;  // 1 string, 2 real
@@ -491,6 +535,7 @@ public:
     std::vector<ExtensionFunction> extensionFunctions;  // native (DLL) functions declared by extensions
     // FEDS (2022.1+): filter and effect definitions, name -> JSON (parameters, defaults, ...).
     std::vector<std::pair<std::string_view, std::string_view>> effectDefs;
+    std::vector<std::vector<uint8_t>> expandedMasks;  // masks stored for the bounding box only
     uint32_t varCount1 = 0, varCount2 = 0, maxLocalVars = 0;
 
     // Bytecode reference resolution: address of a Push/Pop/Call instruction -> VARI/FUNC index.
@@ -534,6 +579,7 @@ private:
 
     uint32_t entrySize(uint32_t listOffset) const;  // spacing of a pointer list's first entries
     void parseTileLayer(RoomLayer& L, uint32_t q);
+    bool compressedTiles_ = false;  // tile layers of GameMaker 2024.2+
     void parseEXTN(uint32_t o);
     void parseFEDS(uint32_t o);
 

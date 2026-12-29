@@ -111,6 +111,7 @@ public:
     void setCursorVisible(bool on) override;
     void windowPosition(int& x, int& y) const override;
     void setWindowPosition(int x, int y) override;
+    void minimize(bool on) override;
     void setWindowSizeLimits(int minW, int minH, int maxW, int maxH) override;
     void setWindowFlag(WindowFlag f, bool on) override;
     void warpMouse(int x, int y) override;

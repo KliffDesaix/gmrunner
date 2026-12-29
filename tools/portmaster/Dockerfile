@@ -12,7 +12,11 @@ RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive
 # in MP4/MOV, WebM/MKV, Ogg, AVI and MPEG-TS files), under the LGPL (no --enable-gpl).
 ARG FFMPEG_VERSION=7.1.1
 ARG FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
-RUN curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o /tmp/ffmpeg.tar.xz \
+# From ffmpeg.org, or a mirror when that doesn't answer; the checksum decides whether it's the file.
+RUN for site in https://ffmpeg.org/releases https://distfiles.macports.org/ffmpeg https://ffmpeg.org/releases; do \
+      curl -fsSL --connect-timeout 20 --max-time 300 "$site/ffmpeg-${FFMPEG_VERSION}.tar.xz" -o /tmp/ffmpeg.tar.xz \
+        && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - && break; \
+    done \
  && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
  && mkdir /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
  && cd /tmp/ffmpeg \

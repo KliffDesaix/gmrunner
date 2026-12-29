@@ -88,8 +88,8 @@ GMFN(date_current_time) {
     double d = nowSeconds() / 86400.0 + kEpochDays;
     return Value(d - std::trunc(d));
 }
-GMFN(date_create_datetime) {  // the reference adds 10ms so the fields read back exactly
-    return Value(dateOf(I(0), I(1), I(2), I(3), I(4), I(5) + 0.01, gUtc));
+GMFN(date_create_datetime) {  // half a second is added so the fields read back exactly
+    return Value(dateOf(I(0), I(1), I(2), I(3), I(4), I(5) + 0.5, gUtc));
 }
 GMFN(date_valid_datetime) {
     int y = I(0), mo = I(1), d = I(2), h = I(3), mi = I(4), s = I(5);
@@ -159,7 +159,10 @@ GMFN(date_date_of) {
     Fields f = fieldsOf(D(0));
     return Value(dateOf(f.year, f.month, f.day, 0, 0, 0.5, gUtc));
 }
-GMFN(date_time_of) { return Value(D(0) - std::trunc(D(0))); }
+GMFN(date_time_of) {  // the same time on 1970-01-01
+    Fields f = fieldsOf(D(0));
+    return Value(dateOf(1970, 1, 1, f.hour, f.minute, f.second + 0.5, gUtc));
+}
 GMFN(date_datetime_string) {
     Fields f = fieldsOf(D(0));
     return Value(two(f.day) + "/" + two(f.month) + "/" + std::to_string(f.year) + " " + two(f.hour) + ":" +

@@ -1,6 +1,7 @@
 // ds_list, ds_map, ds_queue, ds_stack, ds_grid, ds_priority.
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "runtime/Builtins.h"
 #include "runtime/Stores.h"
@@ -11,20 +12,28 @@ namespace gm {
 static double gDsPrecision = 0.00001;  // ds_set_precision
 
 static bool valueEq(const Value& a, const Value& b) {
-    if (a.isString() || b.isString()) return a.isString() && b.isString() && a.str() == b.str();
-    if (a.isArray() || b.isArray()) return a.arr() == b.arr();
-    return std::fabs(a.num() - b.num()) <= gDsPrecision;
+    if (a.isNumeric() && b.isNumeric()) return std::fabs(a.num() - b.num()) <= gDsPrecision;
+    return compareValues(a, b) == 0;  // in GMS2 "5" is 5
 }
 GMFN(ds_set_precision) { gDsPrecision = D(0); return Value(); }
 
-static std::vector<Value>* list(Runner& rt, const Value& id) {
-    auto* l = rt.ds->lists.get(id.toInt());
-    if (!l) rt.vm.warnOnce("dslist" + id.toString(), "ds_list " + id.toString() + " does not exist");
-    return l;
+// The structure an id names; using one that doesn't exist is an error in GameMaker.
+template <typename Pool> static auto* named(Runner& rt, Pool& pool, const char* what, const Value& id) {
+    auto* s = pool.get(id.toInt());
+    if (!s) rt.vm.error(std::string(what) + " " + std::to_string(id.toInt()) + " does not exist");
+    return s;
+}
+static std::vector<Value>* list(Runner& rt, const Value& id) { return named(rt, rt.ds->lists, "ds_list", id); }
+static DsMap* map(Runner& rt, const Value& id) { return named(rt, rt.ds->maps, "ds_map", id); }
+static DsGrid* grid(Runner& rt, const Value& id) { return named(rt, rt.ds->grids, "ds_grid", id); }
+static std::deque<Value>* queue(Runner& rt, const Value& id) { return named(rt, rt.ds->queues, "ds_queue", id); }
+static std::vector<Value>* stack(Runner& rt, const Value& id) { return named(rt, rt.ds->stacks, "ds_stack", id); }
+static std::vector<std::pair<Value, double>>* priority(Runner& rt, const Value& id) {
+    return named(rt, rt.ds->priorities, "ds_priority", id);
 }
 
 // ---- ds_list
-GMFN(ds_list_create) { return Value(static_cast<double>(rt.ds->lists.create())); }
+GMFN(ds_list_create) { return refV(RefKind::DsList, rt.ds->lists.create()); }
 // Destroying a list or map also destroys the lists and maps marked as nested in it.
 void dsDestroyMap(Runner& rt, int id);
 void dsDestroyList(Runner& rt, int id) {
@@ -59,7 +68,26 @@ void dsDestroyMap(Runner& rt, int id) {
 }
 GMFN(ds_list_destroy) { dsDestroyList(rt, I(0)); return Value(); }
 GMFN(ds_list_exists) { return boolV(rt.ds->lists.get(I(0)) != nullptr); }
-GMFN(ds_list_clear) { if (auto* l = list(rt, ARG(0))) l->clear(); return Value(); }
+GMFN(ds_list_clear) {
+    if (auto* l = list(rt, ARG(0))) l->clear();
+    rt.ds->listMarks.erase(I(0));
+    return Value();
+}
+// What is marked as a nested list or map moves along when elements are added (by = 1) or removed
+// (by = -1) before it.
+static void moveMarks(Runner& rt, int id, size_t at, int by) {
+    auto it = rt.ds->listMarks.find(id);
+    if (it == rt.ds->listMarks.end()) return;
+    std::unordered_map<size_t, uint8_t> moved;
+    for (auto& [i, kind] : it->second) {
+        if (by < 0 && i == at) continue;
+        moved[i < at ? i : i + static_cast<size_t>(by)] = kind;
+    }
+    it->second = std::move(moved);
+}
+static void clearMark(Runner& rt, int id, size_t at) {
+    if (auto it = rt.ds->listMarks.find(id); it != rt.ds->listMarks.end()) it->second.erase(at);
+}
 GMFN(ds_list_add) {
     if (auto* l = list(rt, ARG(0)))
         for (int i = 1; i < argc; i++) l->push_back(args[i]);
@@ -83,19 +111,31 @@ GMFN(ds_list_find_index) {
 GMFN(ds_list_delete) {
     auto* l = list(rt, ARG(0));
     int i = I(1);
-    if (l && i >= 0 && static_cast<size_t>(i) < l->size()) l->erase(l->begin() + i);
+    if (l && i >= 0 && static_cast<size_t>(i) < l->size()) {
+        l->erase(l->begin() + i);
+        moveMarks(rt, I(0), static_cast<size_t>(i), -1);
+    }
     return Value();
 }
 GMFN(ds_list_insert) {
     auto* l = list(rt, ARG(0));
     int i = I(1);
-    if (l && i >= 0 && static_cast<size_t>(i) <= l->size()) l->insert(l->begin() + i, ARG(2));
+    if (l && i >= 0 && static_cast<size_t>(i) <= l->size()) {
+        l->insert(l->begin() + i, ARG(2));
+        moveMarks(rt, I(0), static_cast<size_t>(i), 1);
+    }
     return Value();
 }
 GMFN(ds_list_replace) {
     auto* l = list(rt, ARG(0));
     int i = I(1);
-    if (l && i >= 0 && static_cast<size_t>(i) < l->size()) (*l)[i] = ARG(2);
+    if (!l) return Value();
+    if (i < 0 || static_cast<size_t>(i) >= l->size()) {
+        rt.vm.error("ds_list_replace: position " + std::to_string(i) + " is not in the list");
+        return Value();
+    }
+    (*l)[i] = ARG(2);
+    clearMark(rt, I(0), static_cast<size_t>(i));
     return Value();
 }
 GMFN(ds_list_set) {
@@ -104,6 +144,7 @@ GMFN(ds_list_set) {
     if (l && i >= 0) {
         if (static_cast<size_t>(i) >= l->size()) l->resize(i + 1, Value(0.0));
         (*l)[i] = ARG(2);
+        clearMark(rt, I(0), static_cast<size_t>(i));
     }
     return Value();
 }
@@ -115,13 +156,16 @@ GMFN(ds_list_set_post) {
 GMFN(ds_list_copy) {
     auto* dst = list(rt, ARG(0));
     auto* src = list(rt, ARG(1));
-    if (dst && src) *dst = *src;
+    if (dst && src && dst != src) {
+        *dst = *src;
+        rt.ds->listMarks.erase(I(0));  // the copy owns none of the nested structures
+    }
     return Value();
 }
 GMFN(ds_list_shuffle) {
     if (auto* l = list(rt, ARG(0))) {
         for (size_t i = l->size(); i > 1; i--)
-            std::swap((*l)[i - 1], (*l)[std::min(i - 1, static_cast<size_t>(rt.rng.next() * i))]);
+            std::swap((*l)[i - 1], (*l)[static_cast<size_t>(rt.rng.next() * i)]);
     }
     return Value();
 }
@@ -129,28 +173,12 @@ GMFN(ds_list_sort) {
     auto* l = list(rt, ARG(0));
     if (!l) return Value();
     bool asc = B(1);
-    std::stable_sort(l->begin(), l->end(), [&](const Value& a, const Value& b) {
-        bool lt;
-        if (a.isString() && b.isString()) lt = a.str() < b.str();
-        else if (a.isString() != b.isString()) lt = !a.isString();  // numbers before strings
-        else lt = a.num() < b.num();
-        if (asc) return lt;
-        bool gt;
-        if (a.isString() && b.isString()) gt = a.str() > b.str();
-        else if (a.isString() != b.isString()) gt = a.isString();
-        else gt = a.num() > b.num();
-        return gt;
-    });
+    sortValues(*l, [&](const Value& a, const Value& b) { return asc ? compareValues(a, b) : compareValues(b, a); });
     return Value();
 }
 
 // ---- ds_map
-static DsMap* map(Runner& rt, const Value& id) {
-    auto* m = rt.ds->maps.get(id.toInt());
-    if (!m) rt.vm.warnOnce("dsmap" + id.toString(), "ds_map " + id.toString() + " does not exist");
-    return m;
-}
-GMFN(ds_map_create) { return Value(static_cast<double>(rt.ds->maps.create())); }
+GMFN(ds_map_create) { return refV(RefKind::DsMap, rt.ds->maps.create()); }
 GMFN(ds_map_copy) {  // (dest, source): dest's contents are replaced by source's
     DsMap* d = map(rt, ARG(0));
     DsMap* src = map(rt, ARG(1));
@@ -173,14 +201,15 @@ GMFN(ds_map_add_list) { return mapAddMarked(rt, args, argc, DS_MARK_LIST, false)
 GMFN(ds_map_add_map) { return mapAddMarked(rt, args, argc, DS_MARK_MAP, false); }
 GMFN(ds_map_replace_list) { return mapAddMarked(rt, args, argc, DS_MARK_LIST, true); }
 GMFN(ds_map_replace_map) { return mapAddMarked(rt, args, argc, DS_MARK_MAP, true); }
-static bool mapMarked(Runner& rt, Value* args, int argc, uint8_t kind) {
+static Value mapMarked(Runner& rt, Value* args, int argc, uint8_t kind) {
     DsMap* m = map(rt, ARG(0));
-    if (!m) return false;
-    auto it = m->marks.find(ValueKey::of(ARG(1)));
-    return it != m->marks.end() && it->second == kind;
+    ValueKey k = ValueKey::of(ARG(1));
+    if (!m || !m->values.count(k)) return gRealBools ? Value() : boolV(false);
+    auto it = m->marks.find(k);
+    return yesNo(it != m->marks.end() && it->second == kind);
 }
-GMFN(ds_map_is_list) { return boolV(mapMarked(rt, args, argc, DS_MARK_LIST)); }
-GMFN(ds_map_is_map) { return boolV(mapMarked(rt, args, argc, DS_MARK_MAP)); }
+GMFN(ds_map_is_list) { return mapMarked(rt, args, argc, DS_MARK_LIST); }
+GMFN(ds_map_is_map) { return mapMarked(rt, args, argc, DS_MARK_MAP); }
 GMFN(ds_list_mark_as_list) {
     if (list(rt, ARG(0))) rt.ds->listMarks[I(0)][static_cast<size_t>(std::max(0, I(1)))] = DS_MARK_LIST;
     return Value();
@@ -195,8 +224,8 @@ static bool listMarked(Runner& rt, Value* args, int argc, uint8_t kind) {
     auto m = it->second.find(static_cast<size_t>(std::max(0, I(1))));
     return m != it->second.end() && m->second == kind;
 }
-GMFN(ds_list_is_list) { return boolV(listMarked(rt, args, argc, DS_MARK_LIST)); }
-GMFN(ds_list_is_map) { return boolV(listMarked(rt, args, argc, DS_MARK_MAP)); }
+GMFN(ds_list_is_list) { return yesNo(listMarked(rt, args, argc, DS_MARK_LIST)); }
+GMFN(ds_list_is_map) { return yesNo(listMarked(rt, args, argc, DS_MARK_MAP)); }
 GMFN(ds_map_exists) {
     DsMap* m = map(rt, ARG(0));
     return boolV(m && m->values.count(ValueKey::of(ARG(1))));
@@ -288,45 +317,45 @@ GMFN(ds_map_find_previous) {
 }
 
 // ---- ds_queue
-GMFN(ds_queue_create) { return Value(static_cast<double>(rt.ds->queues.create())); }
+GMFN(ds_queue_create) { return refV(RefKind::DsQueue, rt.ds->queues.create()); }
 GMFN(ds_queue_destroy) { rt.ds->queues.destroy(I(0)); return Value(); }
-GMFN(ds_queue_clear) { if (auto* q = rt.ds->queues.get(I(0))) q->clear(); return Value(); }
+GMFN(ds_queue_clear) { if (auto* q = queue(rt, ARG(0))) q->clear(); return Value(); }
 GMFN(ds_queue_enqueue) {
-    if (auto* q = rt.ds->queues.get(I(0)))
+    if (auto* q = queue(rt, ARG(0)))
         for (int i = 1; i < argc; i++) q->push_back(args[i]);
     return Value();
 }
 GMFN(ds_queue_dequeue) {
-    auto* q = rt.ds->queues.get(I(0));
+    auto* q = queue(rt, ARG(0));
     if (!q || q->empty()) return Value();
     Value v = q->front();
     q->pop_front();
     return v;
 }
-GMFN(ds_queue_head) { auto* q = rt.ds->queues.get(I(0)); return q && !q->empty() ? q->front() : Value(); }
-GMFN(ds_queue_tail) { auto* q = rt.ds->queues.get(I(0)); return q && !q->empty() ? q->back() : Value(); }
-GMFN(ds_queue_size) { auto* q = rt.ds->queues.get(I(0)); return Value(q ? static_cast<double>(q->size()) : 0.0); }
-GMFN(ds_queue_empty) { auto* q = rt.ds->queues.get(I(0)); return boolV(!q || q->empty()); }
+GMFN(ds_queue_head) { auto* q = queue(rt, ARG(0)); return q && !q->empty() ? q->front() : Value(); }
+GMFN(ds_queue_tail) { auto* q = queue(rt, ARG(0)); return q && !q->empty() ? q->back() : Value(); }
+GMFN(ds_queue_size) { auto* q = queue(rt, ARG(0)); return Value(q ? static_cast<double>(q->size()) : 0.0); }
+GMFN(ds_queue_empty) { auto* q = queue(rt, ARG(0)); return boolV(!q || q->empty()); }
 
 // ---- ds_stack
-GMFN(ds_stack_create) { return Value(static_cast<double>(rt.ds->stacks.create())); }
+GMFN(ds_stack_create) { return refV(RefKind::DsStack, rt.ds->stacks.create()); }
 GMFN(ds_stack_destroy) { rt.ds->stacks.destroy(I(0)); return Value(); }
-GMFN(ds_stack_clear) { if (auto* s = rt.ds->stacks.get(I(0))) s->clear(); return Value(); }
+GMFN(ds_stack_clear) { if (auto* s = stack(rt, ARG(0))) s->clear(); return Value(); }
 GMFN(ds_stack_push) {
-    if (auto* s = rt.ds->stacks.get(I(0)))
+    if (auto* s = stack(rt, ARG(0)))
         for (int i = 1; i < argc; i++) s->push_back(args[i]);
     return Value();
 }
 GMFN(ds_stack_pop) {
-    auto* s = rt.ds->stacks.get(I(0));
+    auto* s = stack(rt, ARG(0));
     if (!s || s->empty()) return Value();
     Value v = s->back();
     s->pop_back();
     return v;
 }
-GMFN(ds_stack_top) { auto* s = rt.ds->stacks.get(I(0)); return s && !s->empty() ? s->back() : Value(); }
-GMFN(ds_stack_size) { auto* s = rt.ds->stacks.get(I(0)); return Value(s ? static_cast<double>(s->size()) : 0.0); }
-GMFN(ds_stack_empty) { auto* s = rt.ds->stacks.get(I(0)); return boolV(!s || s->empty()); }
+GMFN(ds_stack_top) { auto* s = stack(rt, ARG(0)); return s && !s->empty() ? s->back() : Value(); }
+GMFN(ds_stack_size) { auto* s = stack(rt, ARG(0)); return Value(s ? static_cast<double>(s->size()) : 0.0); }
+GMFN(ds_stack_empty) { auto* s = stack(rt, ARG(0)); return boolV(!s || s->empty()); }
 
 // ---- ds_grid
 GMFN(ds_grid_create) {
@@ -335,35 +364,35 @@ GMFN(ds_grid_create) {
     g->w = std::max(0, I(0));
     g->h = std::max(0, I(1));
     g->cells.assign(static_cast<size_t>(g->w) * g->h, Value(0.0));
-    return Value(static_cast<double>(id));
+    return refV(RefKind::DsGrid, id);
 }
 GMFN(ds_grid_copy) {  // (dest, source): dest becomes a copy, size included
-    DsGrid* d = rt.ds->grids.get(I(0));
-    DsGrid* src = rt.ds->grids.get(I(1));
+    DsGrid* d = grid(rt, ARG(0));
+    DsGrid* src = grid(rt, ARG(1));
     if (d && src && d != src) *d = *src;
     return Value();
 }
 GMFN(ds_grid_destroy) { rt.ds->grids.destroy(I(0)); return Value(); }
-GMFN(ds_grid_width) { DsGrid* g = rt.ds->grids.get(I(0)); return Value(g ? g->w : 0); }
-GMFN(ds_grid_height) { DsGrid* g = rt.ds->grids.get(I(0)); return Value(g ? g->h : 0); }
+GMFN(ds_grid_width) { DsGrid* g = grid(rt, ARG(0)); return Value(g ? g->w : 0); }
+GMFN(ds_grid_height) { DsGrid* g = grid(rt, ARG(0)); return Value(g ? g->h : 0); }
 GMFN(ds_grid_set) {
-    DsGrid* g = rt.ds->grids.get(I(0));
+    DsGrid* g = grid(rt, ARG(0));
     int x = I(1), y = I(2);
     if (g && x >= 0 && y >= 0 && x < g->w && y < g->h) g->cells[static_cast<size_t>(y) * g->w + x] = ARG(3);
     return Value();
 }
 GMFN(ds_grid_get) {
-    DsGrid* g = rt.ds->grids.get(I(0));
+    DsGrid* g = grid(rt, ARG(0));
     int x = I(1), y = I(2);
     if (g && x >= 0 && y >= 0 && x < g->w && y < g->h) return g->cells[static_cast<size_t>(y) * g->w + x];
     return Value();
 }
 GMFN(ds_grid_clear) {
-    if (DsGrid* g = rt.ds->grids.get(I(0))) std::fill(g->cells.begin(), g->cells.end(), ARG(1));
+    if (DsGrid* g = grid(rt, ARG(0))) std::fill(g->cells.begin(), g->cells.end(), ARG(1));
     return Value();
 }
 GMFN(ds_grid_resize) {
-    DsGrid* g = rt.ds->grids.get(I(0));
+    DsGrid* g = grid(rt, ARG(0));
     if (!g) return Value();
     int nw = std::max(0, I(1)), nh = std::max(0, I(2));
     if (nw == g->w) {  // rows are stored one after another: adding or dropping rows is a resize
@@ -391,8 +420,8 @@ template <typename F> static void gridRegion(DsGrid& g, int x1, int y1, int x2, 
     x2 = std::clamp(x2, 0, g.w - 1);
     y1 = std::clamp(y1, 0, g.h - 1);
     y2 = std::clamp(y2, 0, g.h - 1);
-    for (int y = y1; y <= y2; y++)
-        for (int x = x1; x <= x2; x++)
+    for (int x = x1; x <= x2; x++)  // column by column: what value_x finds first
+        for (int y = y1; y <= y2; y++)
             if (!f(x, y, g.cells[static_cast<size_t>(y) * g.w + x])) return;
 }
 template <typename F> static void gridDisk(DsGrid& g, double cx, double cy, double r, F&& f) {
@@ -409,7 +438,7 @@ struct GridStats {
     Value min, max;
     double sum = 0;
     int count = 0;
-    bool any = false;
+    bool any = false, text = false;
     bool operator()(int, int, const Value& v) {
         if (!any) {
             min = max = v;
@@ -418,7 +447,8 @@ struct GridStats {
             if (valueLess(v, min)) min = v;
             if (valueLess(max, v)) max = v;
         }
-        if (!v.isString()) sum += v.num();
+        if (v.isString()) text = true;
+        else sum += v.num();
         count++;
         return true;
     }
@@ -437,14 +467,20 @@ static Value gridStat(const GridStats& s, GridStat what) {
         default: return Value(s.count ? s.sum / s.count : 0.0);
     }
 }
+// Statistics over text that isn't a number stop the game in GameMaker.
+static void wantNumbers(Runner& rt, const GridStats& s) {
+    if (s.text) rt.vm.error("unable to convert string to number in a ds_grid_get function");
+}
 static Value regionStat(Runner& rt, Value* args, int argc, GridStat what) {
     GridStats s;
-    if (DsGrid* g = rt.ds->grids.get(I(0))) gridRegion(*g, I(1), I(2), I(3), I(4), s);
+    if (DsGrid* g = grid(rt, ARG(0))) gridRegion(*g, I(1), I(2), I(3), I(4), std::ref(s));
+    wantNumbers(rt, s);
     return gridStat(s, what);
 }
 static Value diskStat(Runner& rt, Value* args, int argc, GridStat what) {
     GridStats s;
-    if (DsGrid* g = rt.ds->grids.get(I(0))) gridDisk(*g, D(1), D(2), D(3), s);
+    if (DsGrid* g = grid(rt, ARG(0))) gridDisk(*g, D(1), D(2), D(3), std::ref(s));
+    wantNumbers(rt, s);
     return gridStat(s, what);
 }
 GMFN(ds_grid_get_sum) { return regionStat(rt, args, argc, GS_SUM); }
@@ -465,7 +501,7 @@ static Value gridFind(Runner& rt, Value* args, int argc, bool disk, int what) {
         fy = y;
         return false;
     };
-    if (DsGrid* g = rt.ds->grids.get(I(0))) {
+    if (DsGrid* g = grid(rt, ARG(0))) {
         if (disk) gridDisk(*g, D(1), D(2), D(3), test);
         else gridRegion(*g, I(1), I(2), I(3), I(4), test);
     }
@@ -480,7 +516,7 @@ GMFN(ds_grid_value_disk_x) { return gridFind(rt, args, argc, true, 1); }
 GMFN(ds_grid_value_disk_y) { return gridFind(rt, args, argc, true, 2); }
 // set / add / multiply over a disk (add concatenates strings, as ds_grid_add).
 static void diskApply(Runner& rt, Value* args, int argc, int op) {
-    DsGrid* g = rt.ds->grids.get(I(0));
+    DsGrid* g = grid(rt, ARG(0));
     if (!g) return;
     const Value& val = ARG(4);
     gridDisk(*g, D(1), D(2), D(3), [&](int, int, Value& c) {
@@ -494,13 +530,13 @@ GMFN(ds_grid_set_disk) { diskApply(rt, args, argc, 0); return Value(); }
 GMFN(ds_grid_add_disk) { diskApply(rt, args, argc, 1); return Value(); }
 GMFN(ds_grid_multiply_disk) { diskApply(rt, args, argc, 2); return Value(); }
 GMFN(ds_grid_shuffle) {
-    if (DsGrid* g = rt.ds->grids.get(I(0)))
+    if (DsGrid* g = grid(rt, ARG(0)))
         for (size_t i = g->cells.size(); i > 1; i--)
             std::swap(g->cells[i - 1], g->cells[static_cast<size_t>(rt.rng.next() * i)]);
     return Value();
 }
 GMFN(ds_grid_sort) {  // (grid, column, ascending): rows reordered by that column, stably
-    DsGrid* g = rt.ds->grids.get(I(0));
+    DsGrid* g = grid(rt, ARG(0));
     int col = I(1);
     if (!g || col < 0 || col >= g->w) return Value();
     bool asc = B(2);
@@ -519,36 +555,42 @@ GMFN(ds_grid_sort) {  // (grid, column, ascending): rows reordered by that colum
 }
 
 // ---- ds_priority
-GMFN(ds_priority_create) { return Value(static_cast<double>(rt.ds->priorities.create())); }
+GMFN(ds_priority_create) { return refV(RefKind::DsPriority, rt.ds->priorities.create()); }
 GMFN(ds_priority_destroy) { rt.ds->priorities.destroy(I(0)); return Value(); }
-GMFN(ds_priority_clear) { if (auto* p = rt.ds->priorities.get(I(0))) p->clear(); return Value(); }
+GMFN(ds_priority_clear) { if (auto* p = priority(rt, ARG(0))) p->clear(); return Value(); }
 GMFN(ds_priority_add) {
-    if (auto* p = rt.ds->priorities.get(I(0))) p->push_back({ARG(1), D(2)});
+    if (auto* p = priority(rt, ARG(0))) p->push_back({ARG(1), D(2)});
     return Value();
 }
-GMFN(ds_priority_size) { auto* p = rt.ds->priorities.get(I(0)); return Value(p ? static_cast<double>(p->size()) : 0.0); }
-GMFN(ds_priority_empty) { auto* p = rt.ds->priorities.get(I(0)); return boolV(!p || p->empty()); }
-static Value priorityTake(Runner& rt, int id, bool max, bool remove) {
-    auto* p = rt.ds->priorities.get(id);
-    if (!p || p->empty()) return Value();
-    auto it = max ? std::max_element(p->begin(), p->end(), [](auto& a, auto& b) { return a.second < b.second; })
-                  : std::min_element(p->begin(), p->end(), [](auto& a, auto& b) { return a.second < b.second; });
-    Value v = it->first;
-    if (remove) p->erase(it);
+GMFN(ds_priority_size) { auto* p = priority(rt, ARG(0)); return Value(p ? static_cast<double>(p->size()) : 0.0); }
+GMFN(ds_priority_empty) { auto* p = priority(rt, ARG(0)); return boolV(!p || p->empty()); }
+// The last one added takes the place of one removed, which decides the order of equal priorities.
+static void priorityRemove(std::vector<std::pair<Value, double>>& p, size_t i) {
+    if (i + 1 < p.size()) p[i] = std::move(p.back());
+    p.pop_back();
+}
+static Value priorityTake(Runner& rt, const Value& id, bool max, bool remove) {
+    auto* p = priority(rt, id);
+    if (!p || p->empty()) return remove ? Value(0.0) : Value();
+    size_t best = 0;
+    for (size_t i = 1; i < p->size(); i++)
+        if (max ? (*p)[i].second > (*p)[best].second : (*p)[i].second < (*p)[best].second) best = i;
+    Value v = (*p)[best].first;
+    if (remove) priorityRemove(*p, best);
     return v;
 }
-GMFN(ds_priority_delete_max) { return priorityTake(rt, I(0), true, true); }
-GMFN(ds_priority_delete_min) { return priorityTake(rt, I(0), false, true); }
-GMFN(ds_priority_find_max) { return priorityTake(rt, I(0), true, false); }
-GMFN(ds_priority_find_min) { return priorityTake(rt, I(0), false, false); }
+GMFN(ds_priority_delete_max) { return priorityTake(rt, ARG(0), true, true); }
+GMFN(ds_priority_delete_min) { return priorityTake(rt, ARG(0), false, true); }
+GMFN(ds_priority_find_max) { return priorityTake(rt, ARG(0), true, false); }
+GMFN(ds_priority_find_min) { return priorityTake(rt, ARG(0), false, false); }
 GMFN(ds_priority_copy) {  // (dest, source)
-    auto* d = rt.ds->priorities.get(I(0));
-    auto* src = rt.ds->priorities.get(I(1));
+    auto* d = priority(rt, ARG(0));
+    auto* src = priority(rt, ARG(1));
     if (d && src && d != src) *d = *src;
     return Value();
 }
 GMFN(ds_priority_change_priority) {  // (id, value, priority)
-    if (auto* p = rt.ds->priorities.get(I(0)))
+    if (auto* p = priority(rt, ARG(0)))
         for (auto& e : *p)
             if (valueEq(e.first, ARG(1))) {
                 e.second = D(2);
@@ -557,29 +599,29 @@ GMFN(ds_priority_change_priority) {  // (id, value, priority)
     return Value();
 }
 GMFN(ds_priority_find_priority) {
-    if (auto* p = rt.ds->priorities.get(I(0)))
+    if (auto* p = priority(rt, ARG(0)))
         for (auto& e : *p)
             if (valueEq(e.first, ARG(1))) return Value(e.second);
     return Value();
 }
 GMFN(ds_priority_delete_value) {
-    if (auto* p = rt.ds->priorities.get(I(0)))
-        for (auto it = p->begin(); it != p->end(); ++it)
-            if (valueEq(it->first, ARG(1))) {
-                p->erase(it);
+    if (auto* p = priority(rt, ARG(0)))
+        for (size_t i = 0; i < p->size(); i++)
+            if (valueEq((*p)[i].first, ARG(1))) {
+                priorityRemove(*p, i);
                 break;
             }
     return Value();
 }
 GMFN(ds_stack_copy) {
-    auto* d = rt.ds->stacks.get(I(0));
-    auto* src = rt.ds->stacks.get(I(1));
+    auto* d = stack(rt, ARG(0));
+    auto* src = stack(rt, ARG(1));
     if (d && src && d != src) *d = *src;
     return Value();
 }
 GMFN(ds_queue_copy) {
-    auto* d = rt.ds->queues.get(I(0));
-    auto* src = rt.ds->queues.get(I(1));
+    auto* d = queue(rt, ARG(0));
+    auto* src = queue(rt, ARG(1));
     if (d && src && d != src) *d = *src;
     return Value();
 }
@@ -628,10 +670,11 @@ GMFN(load_csv) {
     g->cells.assign(w * rows.size(), Value(0.0));
     for (size_t y = 0; y < rows.size(); y++)
         for (size_t x = 0; x < rows[y].size(); x++) g->cells[y * w + x] = Value(rows[y][x]);
-    return Value(static_cast<double>(id));
+    return refV(RefKind::DsGrid, id);
 }
 
 void registerDsBuiltins(Runner& rt) {
+    registerDsSaveBuiltins(rt);
     GMREG(load_csv);
     GMREG(ds_set_precision); GMREG(ds_map_find_last); GMREG(ds_map_find_previous);
     GMREG(ds_grid_get_sum); GMREG(ds_grid_get_max); GMREG(ds_grid_get_min); GMREG(ds_grid_get_mean);

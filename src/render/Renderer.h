@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -18,7 +19,7 @@ struct Vertex {
 };
 
 inline uint32_t packColor(uint32_t gmColor, double alpha) {
-    int a = static_cast<int>(alpha * 255.0 + 0.5);
+    int a = static_cast<int>(alpha * 255.0);  // cut off, not rounded, as in GameMaker
     if (a < 0) a = 0;
     if (a > 255) a = 255;
     return (gmColor & 0xFFFFFF) | (static_cast<uint32_t>(a) << 24);
@@ -36,7 +37,11 @@ public:
     void deleteTexture(uint32_t tex);
     uint32_t whiteTexture() const { return white_; }
 
-    int createTarget(int w, int h);
+    // Surface formats beside 8-bit RGBA, by GameMaker's surface_* constants.
+    enum Format { RGBA8 = 6, R16F = 9, R32F = 10, RGBA4 = 11, R8 = 12, RG8 = 13, RGBA16F = 14, RGBA32F = 15 };
+    int createTarget(int w, int h, int format = RGBA8);
+    int targetFormat(int id) const { return targetExists(id) ? targets_[id].format : -1; }
+    bool formatSupported(int format);  // the driver can draw to it
     void deleteTarget(int id);
     bool targetExists(int id) const;
     int targetWidth(int id) const;
@@ -66,7 +71,8 @@ public:
     // (Direct3D's numbering: 1 keep, 2 zero, 3 replace, 4 incr_sat, 5 decr_sat, 6 invert, 7 incr, 8 decr).
     struct Stencil {
         bool enabled = false;
-        int func = 8, ref = 0, readMask = 255, writeMask = 255, fail = 1, depthFail = 1, pass = 1;
+        int func = 8, ref = 0, fail = 1, depthFail = 1, pass = 1;
+        uint32_t readMask = 0xFFFFFFFF, writeMask = 0xFFFFFFFF;
         bool operator==(const Stencil& o) const {
             return enabled == o.enabled && func == o.func && ref == o.ref && readMask == o.readMask &&
                    writeMask == o.writeMask && fail == o.fail && depthFail == o.depthFail && pass == o.pass;
@@ -156,9 +162,10 @@ private:
     };
     struct Target {
         uint32_t fbo = 0, tex = 0, depth = 0;
-        int w = 0, h = 0;
+        int w = 0, h = 0, format = RGBA8;
         bool live = false;
     };
+    std::map<int, bool> formats_;  // formatSupported's answers
 
     bool buildProgram(Program& p, const std::string& vs, const std::string& fs, const std::string& name);
     std::string adaptSource(const std::string& src, bool fragment) const;

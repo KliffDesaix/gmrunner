@@ -40,6 +40,12 @@ void SdlPlatform::setWindowPosition(int x, int y) {
     if (window && !fixedWindow && !fs_) SDL_SetWindowPosition(window, x, y);
 }
 
+void SdlPlatform::minimize(bool on) {
+    if (!window || fixedWindow) return;
+    if (on) SDL_MinimizeWindow(window);
+    else SDL_RestoreWindow(window);
+}
+
 void SdlPlatform::setWindowSizeLimits(int minW, int minH, int maxW, int maxH) {
     if (!window || fixedWindow) return;
     SDL_SetWindowMinimumSize(window, std::max(0, minW), std::max(0, minH));

@@ -10,7 +10,7 @@ isn't obvious from the code, is in [ROADMAP.md](ROADMAP.md).
 ```
 src/data          data.win parser
 src/vm            values, bytecode decoder, interpreter
-src/runtime       rooms, instances, events, graphics, audio, input, collision
+src/runtime       rooms, instances, events, graphics, audio, input, collision, physics
 src/runtime/lib   GML's built-in functions, one file per area
 src/render        GL loader and batched renderer
 src/util          texture decoding (bzip2, QOI), PNG writer, built-in fonts, file helpers
@@ -26,7 +26,7 @@ switch/           Switch build (Makefile), icon, and the game list (launcher/, B
 tools/            gmdump, gmtest.sh (feature tests), fetch-deps.sh (libraries built from source),
                   release.sh, and a folder per platform with its build and packaging scripts
 tests/gmtest      the feature tests: a GameMaker project and GameMaker's own results
-third_party/      stb (public domain) and the Liberation fonts (OFL)
+third_party/      stb (public domain), LiquidFun (physics, zlib) and the Liberation fonts (OFL)
 licenses/         license texts of everything the builds include
 ```
 
@@ -35,6 +35,23 @@ Builds go into `build/`: the desktop one straight into it, the others into a fol
 Android's stay in `android/`, where Gradle puts them). Finished packages go into `dist/`, along
 with the SD card and PortMaster folders the scripts put games in. Git ignores both; `build/` can be
 deleted at any time.
+
+## Feature tests
+
+`tests/gmtest` is a GameMaker project whose scripts write what they observe as `name = value` lines:
+about 1,200 results for strings, numbers, data structures, files, instances, collisions, layers,
+drawing (pixels read back), physics and networking. `reference.txt` holds the results of
+GameMaker's own runner, `known.txt` the differences that are meant to be there, with their reasons.
+
+```
+tools/gmtest.sh --prebuilt        run the compiled tests in gmRunner and compare (2 seconds)
+tools/gmtest.sh                   build them with GameMaker first, after changing them
+tools/gmtest.sh --take-reference  take over the results of a run in GameMaker's IDE
+```
+
+Changed tests need a new run in GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
+until the window closes. A test that crashes GameMaker ends the run; started again, it notes the
+crash and goes on with the next test. The drawing tests need a GPU, so only Macs that have one compare them.
 
 ## Testing options
 

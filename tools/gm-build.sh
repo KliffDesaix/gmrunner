@@ -32,6 +32,10 @@ for try in 1 2 3 4 5 6 7 8; do
     [ -f "$work/out/assets/game.ios" ] && break
 done
 [ -f "$work/out/assets/game.ios" ] || { echo "Igor didn't build $project; see $out/igor.log" >&2; exit 1; }
+# Code that doesn't compile is only reported: the game is written all the same, broken.
+# (The missing signing certificate is the packaging step's complaint.)
+errors="$(grep '^Error : ' "$out/igor.log" | grep -v 'certificate' || true)"
+[ -z "$errors" ] || { echo "$errors" >&2; exit 1; }
 cp -R "$work/out/assets/." "$out/"  # game.ios, audio groups, ...
 cp "$work/out/"*.yytex "$out/" 2>/dev/null || true  # dynamic texture groups
 datafiles="$(dirname "$project")/datafiles"

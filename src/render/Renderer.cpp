@@ -88,6 +88,7 @@ bool Renderer::init(bool enabled, bool gles) {
     }
     Disable(DEPTH_TEST);
     Disable(CULL_FACE);
+    Disable(0x0BD0);  // DITHER: on by default, it changes the colours of 4-bit surfaces
     Enable(BLEND);
     setBlend(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, SRC_ALPHA, ONE_MINUS_SRC_ALPHA, FUNC_ADD);
     fprintf(stderr, "[render] %s | %s | GLSL %s\n", GetString(VERSION), GetString(RENDERER),
@@ -134,16 +135,74 @@ void Renderer::deleteTexture(uint32_t tex) {
     DeleteTextures(1, &t);
 }
 
-int Renderer::createTarget(int w, int h) {
+// The storage of a surface format, as glTexImage2D takes it.
+static bool formatStorage(int format, GLint& internal, GLenum& layout, GLenum& type) {
+    struct Storage { int format; GLint internal; GLenum layout, type; };
+    static const Storage table[] = {
+        {Renderer::RGBA4, 0x8056, RGBA, 0x8033},    // RGBA4, UNSIGNED_SHORT_4_4_4_4
+        {Renderer::R8, 0x8229, 0x1903, UNSIGNED_BYTE},  // R8, RED
+        {Renderer::RG8, 0x822B, 0x8227, UNSIGNED_BYTE},  // RG8, RG
+        {Renderer::R16F, 0x822D, 0x1903, 0x140B},   // R16F, RED, HALF_FLOAT
+        {Renderer::R32F, 0x822E, 0x1903, FLOAT},    // R32F
+        {Renderer::RGBA16F, 0x881A, RGBA, 0x140B},  // RGBA16F
+        {Renderer::RGBA32F, 0x8814, RGBA, FLOAT},   // RGBA32F
+    };
+    for (const Storage& s : table)
+        if (s.format == format) {
+            internal = s.internal, layout = s.layout, type = s.type;
+            return true;
+        }
+    return false;
+}
+
+bool Renderer::formatSupported(int format) {
+    if (format == RGBA8) return true;
+    if (!enabled_) return false;
+    if (auto it = formats_.find(format); it != formats_.end()) return it->second;
+    GLint internal;
+    GLenum layout, type;
+    bool ok = formatStorage(format, internal, layout, type);
+    if (ok) {  // ask the driver by trying it
+        flush();
+        while (GetError()) {}
+        GLuint tex, fbo;
+        GLint prev = 0;
+        GetIntegerv(FRAMEBUFFER_BINDING, &prev);
+        GenTextures(1, &tex);
+        BindTexture(TEXTURE_2D, tex);
+        TexImage2D(TEXTURE_2D, 0, internal, 4, 4, 0, layout, type, nullptr);
+        ok = GetError() == 0;
+        GenFramebuffers(1, &fbo);
+        BindFramebuffer(FRAMEBUFFER, fbo);
+        FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
+        ok = ok && CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+        BindFramebuffer(FRAMEBUFFER, static_cast<GLuint>(prev));
+        DeleteFramebuffers(1, &fbo);
+        DeleteTextures(1, &tex);
+        BindTexture(TEXTURE_2D, tex_);
+        while (GetError()) {}
+    }
+    return formats_[format] = ok;
+}
+
+int Renderer::createTarget(int w, int h, int format) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     Target t;
+    if (formatSupported(format)) t.format = format;
     t.w = w;
     t.h = h;
     t.live = true;
     if (enabled_) {
         flush();
         t.tex = createTexture(w, h, nullptr);
+        GLint internal;
+        GLenum layout, type;
+        if (formatStorage(t.format, internal, layout, type)) {
+            BindTexture(TEXTURE_2D, t.tex);
+            TexImage2D(TEXTURE_2D, 0, internal, w, h, 0, layout, type, nullptr);
+            BindTexture(TEXTURE_2D, tex_);
+        }
         GLint prev = 0;
         GetIntegerv(FRAMEBUFFER_BINDING, &prev);
         GenFramebuffers(1, &t.fbo);
@@ -513,7 +572,7 @@ void Renderer::clear(uint32_t color, double alpha) {
     if (!enabled_) return;
     ColorMask(true, true, true, true);
     ClearColor((color & 0xFF) / 255.f, ((color >> 8) & 0xFF) / 255.f, ((color >> 16) & 0xFF) / 255.f,
-               static_cast<float>(alpha));
+               static_cast<float>(static_cast<int>(std::min(1.0, std::max(0.0, alpha)) * 255.0)) / 255.f);
     bool depth = target_ >= 0 && targets_[target_].depth;
     if (depth) DepthMask(TRUE_);
     Disable(SCISSOR_TEST);
@@ -670,7 +729,16 @@ void Renderer::readPixels(int x, int y, int w, int h, uint8_t* rgba) {
     }
     PixelStorei(PACK_ALIGNMENT, 1);
     int gy = targetFlipped_ ? y : targetH_ - y - h;
-    ReadPixels(x, gy, w, h, RGBA, UNSIGNED_BYTE, rgba);
+    int format = target_ >= 0 ? targets_[target_].format : RGBA8;
+    if (gles_ && (format == R16F || format == R32F || format == RGBA16F || format == RGBA32F)) {
+        // OpenGL ES gives float targets back as floats only.
+        std::vector<float> px(static_cast<size_t>(w) * h * 4);
+        ReadPixels(x, gy, w, h, RGBA, FLOAT, px.data());
+        for (size_t i = 0; i < px.size(); i++)
+            rgba[i] = static_cast<uint8_t>(std::min(1.f, std::max(0.f, px[i])) * 255.f + 0.5f);
+    } else {
+        ReadPixels(x, gy, w, h, RGBA, UNSIGNED_BYTE, rgba);
+    }
     if (!targetFlipped_) {  // default framebuffer is bottom-up
         std::vector<uint8_t> row(static_cast<size_t>(w) * 4);
         for (int r = 0; r < h / 2; r++) {

@@ -48,17 +48,19 @@ int32_t addFrame(Runner& rt, std::vector<uint8_t> px, int w, int h) {
 }
 
 // Bounding box from the opaque pixels of all frames (automatic mode).
-void autoBBox(Runner& rt, Sprite& s) {
+void autoBBox(Runner& rt, Sprite& s, int tolerance = 0) {
     int l = static_cast<int>(s.width), t = static_cast<int>(s.height), r = -1, b = -1;
     for (int32_t tp : s.frames) {
+        if (tp < 0) continue;
         auto it = g_framePixels.find(tp);
-        if (it == g_framePixels.end()) continue;
-        const auto& px = it->second;
-        int w = rt.dw.tpag[tp].srcW, h = rt.dw.tpag[tp].srcH;
+        const std::vector<uint8_t> own = it == g_framePixels.end() ? G.itemPixels(tp) : std::vector<uint8_t>();
+        const auto& px = it == g_framePixels.end() ? own : it->second;
+        if (px.empty()) continue;
+        const int w = rt.dw.tpag[tp].srcW, h = rt.dw.tpag[tp].srcH, ox = rt.dw.tpag[tp].tgtX, oy = rt.dw.tpag[tp].tgtY;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
-                if (px[(static_cast<size_t>(y) * w + x) * 4 + 3] > 0) {
-                    l = std::min(l, x), r = std::max(r, x), t = std::min(t, y), b = std::max(b, y);
+                if (px[(static_cast<size_t>(y) * w + x) * 4 + 3] > tolerance) {
+                    l = std::min(l, x + ox), r = std::max(r, x + ox), t = std::min(t, y + oy), b = std::max(b, y + oy);
                 }
     }
     if (r < 0) l = t = r = b = 0;
@@ -68,21 +70,27 @@ void autoBBox(Runner& rt, Sprite& s) {
     s.marginBottom = b;
 }
 
-// Precise masks (alpha > tolerance) for run-time frames; other sprites keep theirs.
-void buildMasks(Runner& rt, Sprite& s, int tolerance) {
+// The masks of sprite_collision_mask: `inside` says which pixels of the bounding box are solid. One
+// mask for all frames, or one each.
+template <typename Inside> void buildMasks(Runner& rt, Sprite& s, bool separate, Inside inside) {
+    const int w = static_cast<int>(s.width), h = static_cast<int>(s.height), stride = (w + 7) / 8;
     std::vector<const uint8_t*> masks;
-    int rowBytes = (static_cast<int>(s.width) + 7) / 8;
-    for (int32_t tp : s.frames) {
-        auto it = g_framePixels.find(tp);
-        if (it == g_framePixels.end()) return;
-        const auto& px = it->second;
-        int w = rt.dw.tpag[tp].srcW, h = rt.dw.tpag[tp].srcH;
-        std::vector<uint8_t> m(static_cast<size_t>(rowBytes) * s.height, 0);
-        for (int y = 0; y < h && y < static_cast<int>(s.height); y++)
-            for (int x = 0; x < w && x < static_cast<int>(s.width); x++)
-                if (px[(static_cast<size_t>(y) * w + x) * 4 + 3] > tolerance) m[y * rowBytes + x / 8] |= 0x80 >> (x % 8);
-        g_masks.push_back(std::move(m));
-        masks.push_back(g_masks.back().data());
+    for (size_t f = 0; f < s.frames.size(); f++) {
+        if (f == 0 || separate) {
+            g_masks.emplace_back(static_cast<size_t>(stride) * h, 0);
+            masks.push_back(g_masks.back().data());
+        }
+        auto it = g_framePixels.find(s.frames[f]);
+        const auto& item = rt.dw.tpag[s.frames[f]];
+        const std::vector<uint8_t> own = it == g_framePixels.end() ? G.itemPixels(s.frames[f]) : std::vector<uint8_t>();
+        const auto& px = it == g_framePixels.end() ? own : it->second;
+        for (int y = std::max(0, s.marginTop); y <= std::min(h - 1, s.marginBottom); y++)
+            for (int x = std::max(0, s.marginLeft); x <= std::min(w - 1, s.marginRight); x++) {
+                const int px_ = x - item.tgtX, py_ = y - item.tgtY;
+                int alpha = !px.empty() && px_ >= 0 && py_ >= 0 && px_ < item.srcW && py_ < item.srcH
+                                ? px[(static_cast<size_t>(py_) * item.srcW + px_) * 4 + 3] : 0;
+                if (inside(x, y, alpha)) g_masks.back()[y * stride + x / 8] |= static_cast<uint8_t>(0x80 >> (x % 8));
+            }
     }
     s.masks = std::move(masks);
 }
@@ -276,7 +284,6 @@ GMFN(sprite_set_bbox) {  // (sprite, left, top, right, bottom): manual mode only
 GMFN(sprite_collision_mask) {
     Sprite* s = sprite(rt, I(0));
     if (!s) return Value();
-    s->sepMasks = B(1);
     s->bboxMode = static_cast<uint32_t>(I(2));
     if (I(2) == 1) {
         s->marginLeft = s->marginTop = 0;
@@ -288,36 +295,102 @@ GMFN(sprite_collision_mask) {
         s->marginRight = I(5);
         s->marginBottom = I(6);
     } else {
-        autoBBox(rt, *s);
+        autoBBox(rt, *s, I(8));
     }
-    int kind = I(7);
-    if (kind == 0 || kind == 4) buildMasks(rt, *s, I(8));
-    else s->masks.clear();  // rectangle-like kinds use the bounding box
+    const int kind = I(7), tolerance = I(8);
+    s->colKind = 1;
+    double mx = (s->marginLeft + s->marginRight) / 2.0, my = (s->marginTop + s->marginBottom) / 2.0;
+    double rx = mx - s->marginLeft + 0.5, ry = my - s->marginTop + 0.5;
+    if (kind == 1) {
+        s->masks.clear();  // the box itself
+        return Value();
+    }
+    buildMasks(rt, *s, B(1), [&](int x, int y, int alpha) {
+        double dx = (x - mx) / rx, dy = (y - my) / ry;
+        if (kind == 2) return dx * dx + dy * dy < 1;
+        if (kind == 3) return std::fabs(dx) + std::fabs(dy) < 1;
+        return kind == 5 || alpha > tolerance;
+    });
     return Value();
 }
-GMFN(sprite_save) {  // (sprite, subimg, fname)
-    Sprite* s = sprite(rt, I(0));
-    if (!s || s->frames.empty()) return Value();
-    int tp = s->frames[static_cast<size_t>(std::max(0, I(1))) % s->frames.size()];
-    auto it = g_framePixels.find(tp);
+// The pixels of a frame; for the game's own sprites it is drawn onto a surface and read back.
+static std::vector<uint8_t> framePixels(Runner& rt, int id, int frame, int& w, int& h) {
     std::vector<uint8_t> px;
-    int w = rt.dw.tpag[tp].srcW, h = rt.dw.tpag[tp].srcH;
-    if (it != g_framePixels.end()) {
-        px = it->second;
-    } else {
-        // Data sprites: render the frame into a scratch surface and read it back.
-        int surf = G.surfaceCreate(static_cast<int>(s->width), static_cast<int>(s->height));
-        G.surfaceSetTarget(surf);
-        G.drawClear(0, 0);
-        G.drawSprite(I(0), I(1), s->originX, s->originY, 1, 1, 0, 0xFFFFFF, 1);
-        G.surfaceResetTarget();
-        w = static_cast<int>(s->width);
-        h = static_cast<int>(s->height);
-        G.readSurface(surf, 0, 0, w, h, px);
-        G.surfaceFree(surf);
+    Sprite* s = sprite(rt, id);
+    if (!s || s->frames.empty()) return px;
+    int tp = s->frames[static_cast<size_t>(std::max(0, frame)) % s->frames.size()];
+    if (auto it = g_framePixels.find(tp); it != g_framePixels.end()) {
+        w = rt.dw.tpag[tp].srcW, h = rt.dw.tpag[tp].srcH;
+        return it->second;
     }
+    w = static_cast<int>(s->width), h = static_cast<int>(s->height);
+    Graphics::GpuState before = G.gpuState(), plain = before;
+    plain.alphaBlend = false;  // exactly the picture, also where it is half transparent
+    plain.alphaTest = plain.fog = false;
+    int surf = G.surfaceCreate(w, h);
+    G.surfaceSetTarget(surf);
+    G.drawClear(0, 0);
+    G.setGpuState(plain);
+    G.drawSprite(id, frame, s->originX, s->originY, 1, 1, 0, 0xFFFFFF, 1);
+    G.setGpuState(before);
+    G.surfaceResetTarget();
+    G.readSurface(surf, 0, 0, w, h, px);
+    G.surfaceFree(surf);
+    return px;
+}
+GMFN(sprite_save) {  // (sprite, subimg, fname)
+    int w = 0, h = 0;
+    std::vector<uint8_t> px = framePixels(rt, I(0), I(1), w, h);
     if (!px.empty()) writePng(rt.files->writePath(S(2)), px.data(), w, h);
     return Value();
+}
+GMFN(sprite_save_strip) {  // (sprite, fname): all frames side by side
+    Sprite* s = sprite(rt, I(0));
+    if (!s) return Value();
+    int count = static_cast<int>(s->frames.size()), w = 0, h = 0;
+    std::vector<uint8_t> strip;
+    for (int f = 0; f < count; f++) {
+        std::vector<uint8_t> px = framePixels(rt, I(0), f, w, h);
+        strip.resize(static_cast<size_t>(w) * h * 4 * count);
+        if (px.size() < static_cast<size_t>(w) * h * 4) continue;
+        for (int y = 0; y < h; y++)
+            std::copy_n(&px[static_cast<size_t>(y) * w * 4], w * 4, &strip[(static_cast<size_t>(y) * count + f) * w * 4]);
+    }
+    if (!strip.empty()) writePng(rt.files->writePath(S(1)), strip.data(), w * count, h);
+    return Value();
+}
+GMFN(sprite_set_alpha_from_sprite) {  // (dest, source): the brightness of the source becomes the alpha
+    Sprite* d = sprite(rt, I(0));
+    Sprite* s = sprite(rt, I(1));
+    if (!d || !s) return boolV(false);
+    for (size_t f = 0; f < std::min(d->frames.size(), s->frames.size()); f++) {
+        int w = 0, h = 0, sw = 0, sh = 0;
+        std::vector<uint8_t> to = framePixels(rt, I(0), static_cast<int>(f), w, h);
+        std::vector<uint8_t> from = framePixels(rt, I(1), static_cast<int>(f), sw, sh);
+        if (to.empty() || from.empty()) continue;
+        for (int y = 0; y < std::min(h, sh); y++)
+            for (int x = 0; x < std::min(w, sw); x++) {
+                const uint8_t* c = &from[(static_cast<size_t>(y) * sw + x) * 4];
+                to[(static_cast<size_t>(y) * w + x) * 4 + 3] = std::max({c[0], c[1], c[2]});
+            }
+        d->frames[f] = addFrame(rt, std::move(to), w, h);
+    }
+    return boolV(true);
+}
+GMFN(sprite_get_tpe) {  // (sprite, subimg): where the frame is on its texture page
+    Sprite* s = sprite(rt, I(0));
+    if (!s || I(1) < 0 || static_cast<size_t>(I(1)) >= s->frames.size()) {
+        rt.vm.error("sprite_get_tpe :: the sprite or its sub image does not exist");
+        return Value();
+    }
+    const TexturePageItem& t = rt.dw.tpag[s->frames[I(1)]];
+    Value st = rt.vm.newStruct(nullptr);
+    std::pair<const char*, int> fields[] = {
+        {"x", t.srcX}, {"y", t.srcY}, {"w", t.srcW}, {"h", t.srcH}, {"XOffset", t.tgtX}, {"YOffset", t.tgtY},
+        {"CropWidth", t.tgtW}, {"CropHeight", t.tgtH}, {"ow", t.boundW}, {"oh", t.boundH}, {"tp", t.texture}};
+    for (auto& [name, v] : fields)
+        rt.vm.setInstanceVar(st.obj()->inst, rt.vm.varIdForName(std::string("tpe_") + name), Value(static_cast<double>(v)));
+    return st;
 }
 
 // ---- surface pixels
@@ -416,6 +489,7 @@ void registerSpriteBuiltins(Runner& rt) {
     GMREG(sprite_delete); GMREG(sprite_duplicate); GMREG(sprite_assign); GMREG(sprite_merge); GMREG(sprite_set_offset);
     GMREG(sprite_get_speed); GMREG(sprite_get_speed_type); GMREG(sprite_set_speed); GMREG(sprite_get_bbox_mode);
     GMREG(sprite_set_bbox_mode); GMREG(sprite_set_bbox); GMREG(sprite_collision_mask); GMREG(sprite_save);
+    GMREG(sprite_save_strip); GMREG(sprite_set_alpha_from_sprite); GMREG(sprite_get_tpe);
     GMREG(surface_getpixel); GMREG(surface_getpixel_ext); GMREG(buffer_get_surface); GMREG(buffer_set_surface);
     GMREG(surface_save); GMREG(surface_save_part);
 }

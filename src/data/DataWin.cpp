@@ -129,6 +129,8 @@ void DataWin::parse() {
     }
 
     if (hasChunk("OPTN")) withChunk("OPTN", [&] { parseOPTN(at("OPTN").offset); });
+    gen.exactCollisions = hasChunk("FEAT") && !(options.flags & OPT_COLLISION_COMPAT);
+    gen.plainShapes = hasChunk("UILR") && !(options.flags & OPT_LEGACY_SHAPES);
     if (hasChunk("TXTR")) withChunk("TXTR", [&] { parseTXTR(at("TXTR").offset, at("TXTR").size); });
     if (hasChunk("TGIN")) withChunk("TGIN", [&] { parseTGIN(at("TGIN").offset); });
     if (hasChunk("TPAG")) withChunk("TPAG", [&] { parseTPAG(at("TPAG").offset); });
@@ -325,7 +327,7 @@ void DataWin::parseSPRT(uint32_t o) {
         s.smooth = r_.b32(p + 32);
         s.preload = r_.b32(p + 36);
         s.bboxMode = r_.u32(p + 40);
-        s.sepMasks = r_.b32(p + 44);
+        s.colKind = r_.u32(p + 44);
         s.originX = r_.i32(p + 48);
         s.originY = r_.i32(p + 52);
         uint32_t q = p + 56;
@@ -369,11 +371,37 @@ void DataWin::parseSPRT(uint32_t o) {
         q += 4 + frames * 4;
         uint32_t masks = r_.u32(q);
         q += 4;
-        uint32_t maskSize = ((s.width + 7) / 8) * s.height;
+        uint32_t stride = (s.width + 7) / 8, maskSize = stride * s.height;
+        // GameMaker 2024.6+ stores masks for the bounding box only; earlier 2024 versions are told
+        // apart by the size left before the next sprite.
+        uint32_t boxW = static_cast<uint32_t>(std::max(0, s.marginRight - s.marginLeft + 1));
+        uint32_t boxH = static_cast<uint32_t>(std::max(0, s.marginBottom - s.marginTop + 1));
+        uint32_t boxSize = (boxW + 7) / 8 * boxH;
+        bool cropped = hasChunk("UILR");
+        if (!cropped && masks && maskSize != boxSize && hasChunk("PSEM")) {
+            uint32_t n = r_.u32(o), next = 0;
+            for (uint32_t i = 0; i < n; i++)
+                if (uint32_t at = r_.u32(o + 4 + i * 4); at > q && (!next || at < next)) next = at;
+            cropped = next && q + masks * maskSize > next && q + masks * boxSize <= next;
+        }
         for (uint32_t i = 0; i < masks; i++) {
-            r_.check(q, maskSize);
-            s.masks.push_back(r_.data() + q);
-            q += maskSize;
+            if (!cropped || maskSize == boxSize) {
+                r_.check(q, maskSize);
+                s.masks.push_back(r_.data() + q);
+                q += maskSize;
+                continue;
+            }
+            r_.check(q, boxSize);
+            std::vector<uint8_t> full(maskSize, 0);
+            for (uint32_t y = 0; y < boxH; y++)
+                for (uint32_t x = 0; x < boxW; x++) {
+                    uint32_t fx = x + static_cast<uint32_t>(s.marginLeft), fy = y + static_cast<uint32_t>(s.marginTop);
+                    if (fx < s.width && fy < s.height && (r_.u8(q + y * ((boxW + 7) / 8) + x / 8) >> (7 - x % 8) & 1))
+                        full[fy * stride + fx / 8] |= static_cast<uint8_t>(0x80 >> (fx % 8));
+                }
+            expandedMasks.push_back(std::move(full));
+            s.masks.push_back(expandedMasks.back().data());
+            q += boxSize;
         }
         sprites.push_back(s);
     });
@@ -397,6 +425,24 @@ bool DataWin::parseSkeleton(uint32_t q, Sprite& s) {
 }
 
 void DataWin::parseBGND(uint32_t o) {
+    // GameMaker 2024.14.1+ stores the tiles' separation after their size. With the fields read at
+    // the right places, the tile list ends where the next tile set (or the chunk's padding) starts.
+    bool separation = false;
+    if (gen.gms2 && hasChunk("UILR")) {
+        uint32_t n = r_.u32(o), end = o + chunks_.at("BGND").size;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t p = r_.u32(o + 4 + i * 4), next = end;
+            if (!p) continue;
+            for (uint32_t k = 0; k < n; k++)
+                if (uint32_t at = r_.u32(o + 4 + k * 4); at > p && at < next) next = at;
+            auto fits = [&](uint32_t shift) {
+                uint64_t size = 64 + shift + uint64_t(r_.u32(p + shift + 44)) * r_.u32(p + shift + 48) * 4;
+                return p + size <= next && next - (p + size) < 16;
+            };
+            separation = !fits(0) && fits(8);
+            break;
+        }
+    }
     pointerList(o, [&](uint32_t, uint32_t p) {
         if (!p) {  // an empty slot (GameMaker 2024 can strip unused assets): keep the index
             backgrounds.emplace_back();
@@ -411,11 +457,18 @@ void DataWin::parseBGND(uint32_t o) {
         if (gen.gms2) {  // tileset
             b.tileWidth = r_.u32(p + 24);
             b.tileHeight = r_.u32(p + 28);
+            if (separation) {
+                b.separationX = r_.u32(p + 32);
+                b.separationY = r_.u32(p + 36);
+                p += 8;
+            }
             b.borderX = r_.u32(p + 32);
             b.borderY = r_.u32(p + 36);
             b.columns = r_.u32(p + 40);
             b.framesPerTile = r_.u32(p + 44);
             b.tileCount = r_.u32(p + 48);
+            b.sprite = r_.i32(p + 52);
+            if (b.sprite == 0 && !hasChunk("UILR")) b.sprite = -1;  // 0 also stood for "none"
             b.frameTime = static_cast<int64_t>(r_.u64(p + 56));
             uint32_t ids = b.tileCount * std::max<uint32_t>(1, b.framesPerTile);
             for (uint32_t i = 0; i < ids; i++) b.tileIds.push_back(r_.u32(p + 64 + i * 4));
@@ -944,7 +997,19 @@ void DataWin::parseOBJT(uint32_t o) {
         obj.parent = r_.i32(q + 24);
         obj.mask = r_.i32(q + 28);
         obj.physics = r_.b32(q + 32);
+        obj.phys.sensor = r_.b32(q + 36);
+        obj.phys.shape = r_.i32(q + 40);
+        obj.phys.density = r_.f32(q + 44);
+        obj.phys.restitution = r_.f32(q + 48);
+        obj.phys.group = r_.i32(q + 52);
+        obj.phys.linearDamping = r_.f32(q + 56);
+        obj.phys.angularDamping = r_.f32(q + 60);
         uint32_t vertexCount = r_.u32(q + 64);
+        obj.phys.friction = r_.f32(q + 68);
+        obj.phys.awake = r_.b32(q + 72);
+        obj.phys.kinematic = r_.b32(q + 76);
+        for (uint32_t i = 0; i < vertexCount && i < 1024; i++)
+            obj.phys.points.push_back({r_.f32(q + 80 + i * 8), r_.f32(q + 84 + i * 8)});
         uint32_t ev = q + 80 + vertexCount * 8;
         uint32_t types = r_.u32(ev);
         if (types > EV_COUNT) throw FormatError("object " + std::string(obj.name) + ": bad event list");
@@ -993,6 +1058,46 @@ void DataWin::parseROOM(uint32_t o) {
             });
         });
     }
+    // Tile layers are compressed since 2024.2: read as uncompressed ones, most of them would run into
+    // the next thing. (The gap after them says nothing: not everything in a room is known here.)
+    if (gen.gms23) {
+        std::vector<uint32_t> starts;
+        std::vector<std::pair<uint32_t, uint32_t>> tiles;  // start and end of the tiles, if uncompressed
+        pointerList(o, [&](uint32_t, uint32_t p) {
+            if (!p) return;
+            uint32_t layers = r_.u32(layersAt(p));
+            for (uint32_t v : {p, r_.u32(p + 40), r_.u32(p + 44), r_.u32(p + 48), r_.u32(p + 52), layers}) starts.push_back(v);
+            pointerList(layers, [&](uint32_t, uint32_t q) {
+                starts.push_back(q);
+                if (r_.u32(q + 8) != static_cast<uint32_t>(LayerType::Tiles)) return;
+                uint32_t d = q + 36 + (layerEffects ? 12 + r_.u32(q + 44) * 12 : 0);
+                tiles.push_back({d + 12, d + 12 + r_.u32(d + 4) * r_.u32(d + 8) * 4});
+            });
+        });
+        std::sort(starts.begin(), starts.end());
+        bool fits = false;  // some layer ends exactly where the next thing starts
+        auto nextStart = [&](uint32_t from) {
+            auto next = std::upper_bound(starts.begin(), starts.end(), from);
+            return next == starts.end() ? roomHi : *next;
+        };
+        for (auto& [from, to] : tiles) {
+            uint32_t next = nextStart(from);
+            if (to > next) compressedTiles_ = true;
+            if (to == next) fits = true;
+        }
+        // Small layers can be longer compressed than not: do the runs end at the next thing?
+        for (size_t i = 0; i < tiles.size() && !fits && !compressedTiles_; i++) {
+            auto [from, to] = tiles[i];
+            uint32_t next = nextStart(from), left = (to - from) / 4, q = from;
+            while (left > 0 && q < next) {
+                uint32_t count = r_.u8(q), run = count >= 0x80 ? count - 0x7F : count;
+                q += 1 + (count >= 0x80 ? 4 : count * 4);
+                left -= std::min(left, run);
+            }
+            // (GameMaker writes one run too many when the last two tiles differ.)
+            if (left == 0 && q <= next && next - q < 9) compressedTiles_ = true;
+        }
+    }
     uint32_t gameInstanceSize = 0;
     pointerList(o, [&](uint32_t, uint32_t p) {
         if (!gameInstanceSize && p) gameInstanceSize = entrySize(r_.u32(p + 48));
@@ -1013,6 +1118,11 @@ void DataWin::parseROOM(uint32_t o) {
         rm.drawBgColor = r_.b32(p + 28);
         rm.creationCode = r_.i32(p + 32);
         rm.flags = r_.u32(p + 36);
+        uint32_t phys = inRoomChunk(r_.u32(p + 56)) ? p + 60 : p + 56;  // world flag, bounds, gravity, scale
+        rm.physicsWorld = r_.b32(phys);
+        rm.physicsGravityX = r_.f32(phys + 20);
+        rm.physicsGravityY = r_.f32(phys + 24);
+        rm.physicsPixToMetres = r_.f32(phys + 28);
         pointerList(r_.u32(p + 40), [&](uint32_t, uint32_t q) {
             rm.backgrounds.push_back({r_.b32(q), r_.b32(q + 4), r_.i32(q + 8), r_.i32(q + 12), r_.i32(q + 16),
                                       r_.b32(q + 20), r_.b32(q + 24), r_.i32(q + 28), r_.i32(q + 32),
@@ -1122,6 +1232,14 @@ void DataWin::parseROOM(uint32_t o) {
                                                              r_.i32(t + 12), r_.i32(t + 16), r_.f32(t + 20),
                                                              r_.f32(t + 24), r_.u32(t + 28), r_.f32(t + 32)});
                             });
+                        if (hasChunk("UILR"))
+                            pointerList(r_.u32(d + 16), [&](uint32_t, uint32_t t) {
+                                L.texts.push_back({r_.str(r_.u32(t)), r_.i32(t + 4), r_.i32(t + 8), r_.i32(t + 12),
+                                                   r_.f32(t + 16), r_.f32(t + 20), r_.f32(t + 24), r_.u32(t + 28),
+                                                   r_.f32(t + 32), r_.f32(t + 36), r_.str(r_.u32(t + 40)), r_.i32(t + 44),
+                                                   r_.f32(t + 48), r_.f32(t + 52), r_.f32(t + 56), r_.f32(t + 60),
+                                                   r_.b32(t + 64)});
+                            });
                         break;
                     }
                     default:
@@ -1140,7 +1258,21 @@ void DataWin::parseTileLayer(RoomLayer& L, uint32_t q) {
     L.tilesY = r_.u32(q + 8);
     uint32_t n = L.tilesX * L.tilesY;
     L.tiles.reserve(n);
-    for (uint32_t i = 0; i < n; i++) L.tiles.push_back(r_.u32(q + 12 + i * 4));
+    q += 12;
+    if (!compressedTiles_) {
+        for (uint32_t i = 0; i < n; i++) L.tiles.push_back(r_.u32(q + i * 4));
+        return;
+    }
+    // Runs: a count and as many tiles, or 0x80 + a count and the tile to repeat once more than that.
+    while (L.tiles.size() < n) {
+        uint32_t count = r_.u8(q++);
+        if (count >= 0x80) {
+            L.tiles.insert(L.tiles.end(), std::min<size_t>(count - 0x7F, n - L.tiles.size()), r_.u32(q));
+            q += 4;
+        } else {
+            for (; count > 0 && L.tiles.size() < n; count--, q += 4) L.tiles.push_back(r_.u32(q));
+        }
+    }
 }
 
 // Extensions: only the names and return types of their native (non-GML) functions are kept.
@@ -1155,7 +1287,18 @@ void DataWin::parseEXTN(uint32_t o) {
             uint32_t filesAt = e + 12;
             uint32_t v = r_.u32(filesAt);
             if (v >= 0x10000 && (v < o || v >= end)) v = r_.u32(filesAt = e + 16);
-            if (v >= o && v < end) filesAt = v;
+            Extension ext;
+            ext.name = r_.str(r_.u32(e + 4));
+            if (v >= o && v < end) {  // a pointer to the options comes next
+                if (filesAt == e + 16) ext.version = r_.str(r_.u32(e + 8));
+                uint32_t options = r_.u32(filesAt + 4);
+                if (options >= o && options < end)
+                    pointerList(options, [&](uint32_t, uint32_t p) {
+                        ext.options.push_back({r_.str(r_.u32(p)), r_.str(r_.u32(p + 4)), r_.u32(p + 8)});
+                    });
+                filesAt = v;
+            }
+            extensions.push_back(std::move(ext));
             pointerList(filesAt, [&](uint32_t, uint32_t f) {
                 if (r_.u32(f + 12) == 2) return;  // a GML file: its functions are ordinary scripts
                 pointerList(f + 16, [&](uint32_t, uint32_t fn) {

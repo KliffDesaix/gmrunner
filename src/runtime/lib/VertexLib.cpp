@@ -120,8 +120,9 @@ uint32_t glMode(int prim) {
     }
 }
 
-// ---- matrices: 16 numbers in GameMaker's order (row vectors, translation in 12-14)
-using Mat = std::array<double, 16>;
+// ---- matrices: 16 numbers in GameMaker's order (row vectors, translation in 12-14), in single
+// precision as GameMaker's
+using Mat = std::array<float, 16>;
 
 Mat identity() { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; }
 
@@ -134,7 +135,7 @@ Mat multiply(const Mat& a, const Mat& b) {  // apply a, then b
 }
 
 bool invert(const Mat& m, Mat& out) {
-    double inv[16];
+    float inv[16];
     inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
     inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
     inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
@@ -151,7 +152,7 @@ bool invert(const Mat& m, Mat& out) {
     inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
     inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
     inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
-    double det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
     if (det == 0) return false;
     for (int i = 0; i < 16; i++) out[i] = inv[i] / det;
     return true;
@@ -160,7 +161,7 @@ bool invert(const Mat& m, Mat& out) {
 bool matArg(const Value& v, Mat& m) {
     GMArray* a = v.arr();
     if (!a || a->rows.empty() || a->rows[0].size() < 16) return false;
-    for (int i = 0; i < 16; i++) m[i] = a->rows[0][i].num();
+    for (int i = 0; i < 16; i++) m[i] = static_cast<float>(a->rows[0][i].num());
     return true;
 }
 
@@ -171,7 +172,7 @@ Value matResult(const Mat& m, Value* args, int argc, int destArg) {
     GMArray* a = arr.arr();
     if (a->rows.empty()) a->rows.resize(1);
     a->rows[0].resize(std::max<size_t>(a->rows[0].size(), 16));
-    for (int i = 0; i < 16; i++) a->rows[0][i] = Value(m[i]);
+    for (int i = 0; i < 16; i++) a->rows[0][i] = Value(static_cast<double>(m[i]));
     if (argc > destArg && args[destArg].isArray()) return Value();
     return arr;
 }
@@ -214,6 +215,7 @@ GMFN(vertex_format_add_colour) { addElement(VT_COLOUR, VU_COLOUR); return Value(
 GMFN(vertex_format_add_normal) { addElement(VT_FLOAT3, VU_NORMAL); return Value(); }
 GMFN(vertex_format_add_texcoord) { addElement(VT_FLOAT2, VU_TEXCOORD); return Value(); }
 GMFN(vertex_format_add_custom) { addElement(I(0), I(1)); return Value(); }  // (type, usage)
+static std::unordered_set<int> g_deletedFormats;
 GMFN(vertex_format_end) {
     if (!g_inFormat) return Value(-1.0);
     g_inFormat = false;
@@ -224,13 +226,17 @@ GMFN(vertex_format_end) {
         bool same = true;
         for (size_t k = 0; k < f.elements.size() && same; k++)
             same = f.elements[k].type == g_building.elements[k].type && f.elements[k].usage == g_building.elements[k].usage;
-        if (same) return Value(static_cast<double>(i));
+        if (same) {
+            g_deletedFormats.erase(static_cast<int>(i));
+            return Value(static_cast<double>(i));
+        }
     }
     g_formats.push_back(g_building);
     return Value(static_cast<double>(g_formats.size() - 1));
 }
 GMFN(vertex_format_delete) {
-    (void)rt;  // formats may be shared between identical declarations, so they stay valid
+    (void)rt;  // identical formats are shared, so it stays valid for the buffers made with it
+    g_deletedFormats.insert(I(0));
     return Value();
 }
 GMFN(vertex_format_get_info) {
@@ -278,6 +284,22 @@ GMFN(vertex_delete_buffer) {
         b->live = false;
     }
     return Value();
+}
+GMFN(vertex_buffer_exists) { (void)argc; return yesNo(vbuf(I(0)) != nullptr); }
+GMFN(vertex_format_exists) { (void)argc; return yesNo(format(I(0)) != nullptr && !g_deletedFormats.count(I(0))); }
+// (vertex buffer, first vertex, count, buffer, offset): the buffer, or -1
+GMFN(buffer_copy_from_vertex_buffer) {
+    VBuffer* b = vbuf(I(0));
+    std::vector<uint8_t>* to = bufferBytes(I(3));
+    VFormat* f = b ? format(b->format) : nullptr;
+    int first = I(1), count = I(2), at = I(4);
+    if (!f || !to || b->frozen || count <= 0 || first < 0 || first >= b->count || at < 0 ||
+        static_cast<size_t>(at) > to->size())
+        return Value(-1.0);
+    size_t size = static_cast<size_t>(std::min(count, b->count - first)) * f->size, from = static_cast<size_t>(first) * f->size;
+    if (to->size() < at + size) to->resize(at + size);
+    std::copy_n(b->data.begin() + static_cast<std::ptrdiff_t>(from), size, to->begin() + at);
+    return ARG(3);
 }
 GMFN(vertex_begin) {
     if (VBuffer* b = vbuf(I(0))) {
@@ -340,7 +362,11 @@ GMFN(vertex_get_number) { VBuffer* b = vbuf(I(0)); return Value(b ? static_cast<
 GMFN(vertex_get_buffer_size) {
     VBuffer* b = vbuf(I(0));
     VFormat* f = b ? format(b->format) : nullptr;
-    return Value(b && f ? static_cast<double>(b->count * f->size) : 0.0);
+    if (!b || !f) return Value(0.0);
+    // The room it has: it grows by doubling.
+    size_t need = static_cast<size_t>(b->count) * f->size, size = 32768;
+    while (size < need) size *= 2;
+    return Value(static_cast<double>(size));
 }
 static void submit(Runner& rt, VBuffer& b, int prim, double texture, int offset, int number) {
     VFormat* f = format(b.format);
@@ -438,11 +464,11 @@ GMFN(buffer_create_from_vertex_buffer_ext) {  // (vbuff, type, alignment, start_
 
 // ---- matrices
 GMFN(matrix_build) {  // (x, y, z, xrot, yrot, zrot, xscale, yscale, zscale, [dest])
-    const double k = M_PI / 180.0;
-    double sp = std::sin(-D(3) * k), cp = std::cos(-D(3) * k);
-    double sh = std::sin(-D(4) * k), ch = std::cos(-D(4) * k);
-    double sr = std::sin(-D(5) * k), cr = std::cos(-D(5) * k);
-    double srsp = -sr * -sp, crsp = cr * -sp;
+    auto angle = [&](int i) { return static_cast<float>(-D(i) * M_PI / 180.0); };
+    float sp = std::sin(angle(3)), cp = std::cos(angle(3));
+    float sh = std::sin(angle(4)), ch = std::cos(angle(4));
+    float sr = std::sin(angle(5)), cr = std::cos(angle(5));
+    float srsp = -sr * -sp, crsp = cr * -sp;
     Mat m{};
     m[0] = (cr * ch + srsp * -sh) * D(6);
     m[4] = (-sr * cp) * D(6);
@@ -472,17 +498,17 @@ GMFN(matrix_inverse) {
 GMFN(matrix_transform_vertex) {  // (matrix, x, y, z, [w], [dest])
     Mat m;
     if (!matArg(ARG(0), m)) return Value();
-    double x = D(1), y = D(2), z = D(3);
+    float x = static_cast<float>(D(1)), y = static_cast<float>(D(2)), z = static_cast<float>(D(3));
     bool hasW = argc > 4;
-    double w = hasW && !ARG(4).isUndefined() ? D(4) : 1;
-    double r[4] = {m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+    float w = hasW && !ARG(4).isUndefined() ? static_cast<float>(D(4)) : 1;
+    float r[4] = {m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
                    m[2] * x + m[6] * y + m[10] * z + m[14] * w, m[3] * x + m[7] * y + m[11] * z + m[15] * w};
     int n = hasW ? 4 : 3;
     Value arr = argc > 5 && ARG(5).isArray() ? ARG(5) : Value::newArray();
     GMArray* a = arr.arr();
     if (a->rows.empty()) a->rows.resize(1);
     a->rows[0].resize(std::max<size_t>(a->rows[0].size(), n));
-    for (int i = 0; i < n; i++) a->rows[0][i] = Value(r[i]);
+    for (int i = 0; i < n; i++) a->rows[0][i] = Value(static_cast<double>(r[i]));
     return argc > 5 && ARG(5).isArray() ? Value() : arr;
 }
 GMFN(matrix_build_projection_perspective) {  // (width, height, znear, zfar)
@@ -667,6 +693,7 @@ void registerVertexBuiltins(Runner& rt) {
     GMREG(vertex_format_add_normal); GMREG(vertex_format_add_texcoord);
     GMALIAS(vertex_format_add_textcoord, vertex_format_add_texcoord); GMREG(vertex_format_add_custom);
     GMREG(vertex_format_end); GMREG(vertex_format_delete); GMREG(vertex_format_get_info);
+    GMREG(vertex_buffer_exists); GMREG(vertex_format_exists); GMREG(buffer_copy_from_vertex_buffer);
     GMREG(vertex_create_buffer); GMREG(vertex_create_buffer_ext); GMREG(vertex_delete_buffer); GMREG(vertex_begin);
     GMREG(vertex_end); GMREG(vertex_freeze); GMREG(vertex_position); GMREG(vertex_position_3d); GMREG(vertex_normal);
     GMREG(vertex_texcoord); GMREG(vertex_colour); GMALIAS(vertex_color, vertex_colour); GMREG(vertex_argb);

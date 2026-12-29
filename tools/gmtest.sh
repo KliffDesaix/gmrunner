@@ -25,6 +25,12 @@ if [ "${1:-}" = "--take-reference" ]; then
     got="$(ls -t "$HOME"/Library/Application\ Support/com.yoyogames.macyoyorunner/gmtest_results.txt \
               "$HOME"/Library/Application\ Support/*/gmtest_results.txt 2>/dev/null | head -1)"
     [ -n "$got" ] || { echo "no gmtest_results.txt from GameMaker found; run the project in the IDE first" >&2; exit 1; }
+    # Results are written one by one: an unfinished run, or one of older tests, isn't a reference.
+    tail -1 "$got" | grep -aq '^finished = 1' || {
+        echo "GameMaker's run stopped early or is of older tests; its last line:" >&2
+        tail -1 "$got" >&2
+        exit 1
+    }
     cp "$got" "$ref"
     echo "reference: $got -> $ref ($(wc -l < "$ref" | tr -d ' ') results)"
     exit 0
@@ -35,34 +41,48 @@ kept="$root/tests/gmtest/game"
 rm -rf "${work:?}"; mkdir -p "$work"
 if [ "${1:-}" = "--prebuilt" ]; then
     game="$kept"
-    display=--headless  # no window needed: the tests read state, not pixels
 else
     python3 "$root/tests/gmtest/make_project.py" >/dev/null
     "$root/tools/gm-build.sh" "$root/tests/gmtest/gmtest/gmtest.yyp" "$work/game"
-    sources="$(cd "$root/tests/gmtest" && find src make_project.py -type f | LC_ALL=C sort | xargs shasum | shasum | cut -d' ' -f1)"
-    if [ "$(cat "$kept/sources.sha" 2>/dev/null)" != "$sources" ]; then
+    sources="$(cd "$root/tests/gmtest" && find src make_project.py assets.py -type f | LC_ALL=C sort | xargs shasum | shasum | cut -d' ' -f1)"
+    if [ "$(head -1 "$kept/sources.sha" 2>/dev/null)" != "$sources" ]; then
         rm -rf "${kept:?}"; mkdir -p "$kept"
         (cd "$work/game" && cp -R $(ls | grep -v '^igor\.log$') "$kept/")
-        echo "$sources" > "$kept/sources.sha"
+        # The second line is the mark the tests put in gmtest_started.txt (GMT_SOURCES).
+        { echo "$sources"; cut -d'"' -f2 "$root/tests/gmtest/gmtest/scripts/gmt_sources/gmt_sources.gml"; } > "$kept/sources.sha"
         echo "tests/gmtest/game: updated for the changed tests"
     fi
     game="$work/game"
-    display=--hidden
 fi
+# The drawing tests read pixels back, so they need a GPU, and one that rounds like the reference's:
+# elsewhere they are left out.
+display=--hidden; drawing=1
+[ "$(uname)" = Darwin ] || { display=--headless; drawing=0; }
 
-"$runner" "$game" $display --fast --frames 120 --mute --save-dir "$work/save" \
-    > "$work/gmrunner.log" 2>&1 || true
 results="$work/save/gmtest_results.txt"
-[ -f "$results" ] || { echo "gmRunner wrote no results; see $work/gmrunner.log" >&2; exit 1; }
+play() {  # (perl's alarm ends a run that never finishes: macOS has no timeout command)
+    perl -e 'alarm 60; exec @ARGV' "$runner" "$game" $display --fast --frames 900 --mute --save-dir "$work/save" \
+        >> "$work/gmrunner.log" 2>&1 || true
+    [ -f "$results" ] || { echo "gmRunner wrote no results; see $work/gmrunner.log" >&2; exit 1; }
+}
+play
+# Where a test took GameMaker down, the reference goes on in a second run (gmt_resume), without what
+# the tests before it had left behind. gmRunner's results come about the same way.
+crashed="$([ ! -f "$ref" ] || tr -d '\r' < "$ref" | grep -a ' = crash$' | head -1 | sed 's/ = .*//' || true)"
+if [ -n "$crashed" ] && grep -aq "^$crashed = " "$results"; then
+    awk -v at="$crashed" '{ name = $0; sub(/ = .*/, "", name) } name == at { exit } { print }' "$results" > "$work/before.txt"
+    mv "$work/before.txt" "$results"
+    { sed -n 2p "$kept/sources.sha"; printf '%s' "$crashed"; } > "$work/save/gmtest_started.txt"
+    play
+fi
+# A Mac without a graphics chip (GitHub's) draws in software, and rounds lines and colours otherwise.
+if grep -aq 'Software Renderer' "$work/gmrunner.log"; then drawing=0; echo "gmtest: software renderer, drawing tests left out"; fi
 if [ ! -f "$ref" ]; then
     echo "$(wc -l < "$results" | tr -d ' ') results in $results; no reference yet (tools/gmtest.sh --take-reference)"
     exit 0
 fi
-# The runtime line differs by design; everything else must match.
-if diff <(grep -v '^runtime = ' "$ref") <(grep -v '^runtime = ' "$results") > "$work/diff.txt" 2>/dev/null; then
-    echo "gmtest: all $(grep -vc '^runtime = ' "$ref") results match GameMaker"
-else
-    echo "gmtest: differences from GameMaker (< GameMaker, > gmRunner):"
-    cat "$work/diff.txt"
-    exit 1
-fi
+# What may differ is in compare.py and known.txt.
+set --
+[ "$drawing" = 1 ] || set -- --no-drawing
+[ "$(uname -sm)" = "Darwin arm64" ] || set -- "$@" --other-cpu
+python3 "$root/tests/gmtest/compare.py" "$ref" "$results" "$root/tests/gmtest/known.txt" "$@"

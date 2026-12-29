@@ -35,14 +35,16 @@ These keep the project legal and shareable. Pull requests that break them can't 
 
 **Feature tests** (`tests/gmtest`): a GameMaker project whose scripts log what they observe as
 `name = value` lines; `tests/gmtest/reference.txt` holds the results of GameMaker's own runner,
-and gmRunner has to match them. GitHub runs them on every push and pull request.
+and gmRunner has to match them. The few that differ on purpose are listed with the reason in
+`tests/gmtest/known.txt`. GitHub runs the tests on every push and pull request.
 
 ```bash
 tools/gmtest.sh --prebuilt    # run the compiled test game kept in tests/gmtest/game
 ```
 
 To add a test, add lines to a script in `tests/gmtest/src/scripts/` (or a new one, called from
-`gmt_run_all`) that log with `gmt_log("area.what", value)`. The results then need GameMaker
+`gmt_run_all`) such as `gmt_check("area.what", function() { return ...; });`, which logs what the
+function returns, or `error` when it throws. The results then need GameMaker
 itself: with GameMaker installed and signed in, `tools/gmtest.sh` builds the project with Igor
 (and updates `tests/gmtest/game`), and after a Run in the IDE (`tests/gmtest/gmtest/gmtest.yyp`)
 `tools/gmtest.sh --take-reference` stores GameMaker's results. Without GameMaker, open the pull

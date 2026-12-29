@@ -9,5 +9,6 @@ namespace gm {
 
 std::string md5Hex(const uint8_t* data, size_t n);
 std::string sha1Hex(const uint8_t* data, size_t n);
+uint32_t crc32(const uint8_t* data, size_t n);  // as zip and png files use it
 
 }  // namespace gm

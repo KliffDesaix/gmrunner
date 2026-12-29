@@ -23,7 +23,7 @@ cp -R "$root/switch/launcher/resources/." "$out/romfs/"
 find "$out/romfs/i18n" -name 'demo.json' -delete
 # The licenses of the third-party software in the NRO (the game list's Licenses screen).
 mkdir -p "$out/romfs/licenses"
-for f in GPL-3.0 SDL2 gamemaker-html5 stb liberation-fonts libnx mesa libdrm ffmpeg dav1d bzip2 zlib borealis nanovg yoga fmt tinyxml2 tweeny \
+for f in GPL-3.0 SDL2 gamemaker-html5 stb liquidfun liberation-fonts libnx mesa libdrm ffmpeg dav1d bzip2 zlib borealis nanovg yoga fmt tinyxml2 tweeny \
          libretro-common switch-libpulsar glad material-icons-font GPL-2.0 Apache-2.0; do
     cp "$root/licenses/$f.txt" "$out/romfs/licenses/"
 done

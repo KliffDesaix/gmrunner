@@ -28,7 +28,10 @@ void VM::init() {
     const DataWin& dw = rt_.dw;
     gStringVM = this;
     gVarNameForString = [](int32_t id) { return gStringVM->varName(id); };
-    gGms2Strings = dw.gen.gms23;  // booleans became their own type in GMS 2.3
+    gStructToString = [](GMObject* o, std::string& out) { return gStringVM->structToString(o, out); };
+    gRefName = [](RefKind kind, int32_t id) { return gStringVM->refName(kind, id); };
+    gRealBools = dw.gen.gms23;
+    gTypedRefs = dw.hasChunk("UILR");
     stack_.reset(new Value[kStackSize]);
     sizes_.reset(new uint8_t[kStackSize]);
     localPool_.reset(new Value[kLocalPoolSize]);
@@ -93,6 +96,67 @@ std::vector<std::string> VM::unknownFunctions() const {
     return out;
 }
 
+// The struct's (or its constructor's) toString function, which string() and drawing use.
+bool VM::structToString(GMObject* o, std::string& out) {
+    static const std::string name = "toString";
+    if (toStringId_ < 0) toStringId_ = varIdForName(name);
+    Value* fn = o->inst ? instanceSlot(o->inst, toStringId_, false) : nullptr;
+    if (!fn || !fn->isMethod() || inToString_ > 16) return false;
+    struct Depth {
+        int& n;
+        explicit Depth(int& d) : n(d) { n++; }
+        ~Depth() { n--; }
+    } depth(inToString_);
+    Value r = callValue(Value(*fn), o->inst, o->inst, 0, nullptr);
+    out = r.toString();
+    return true;
+}
+
+std::string_view VM::refName(RefKind kind, int32_t id) const {
+    auto name = [&](const auto& list) {
+        return id >= 0 && static_cast<size_t>(id) < list.size() ? std::string_view(list[id].name) : std::string_view();
+    };
+    switch (kind) {
+        case RefKind::Object: return name(rt_.dw.objects);
+        case RefKind::Sprite: return name(rt_.dw.sprites);
+        case RefKind::Sound: return name(rt_.dw.sounds);
+        case RefKind::Room: return name(rt_.dw.rooms);
+        case RefKind::Path: return name(rt_.dw.paths);
+        case RefKind::Script: return name(rt_.dw.scripts);
+        case RefKind::Font: return name(rt_.dw.fonts);
+        case RefKind::Timeline: return name(rt_.dw.timelines);
+        case RefKind::Shader: return name(rt_.dw.shaders);
+        case RefKind::Tileset: return name(rt_.dw.backgrounds);
+        default: return {};
+    }
+}
+
+// An asset in code (pushref): the type numbers of asset_get_type in GameMaker 2024+.
+Value VM::assetRef(int assetType, int32_t index) {
+    static constexpr RefKind kinds[] = {RefKind::Object, RefKind::Sprite, RefKind::Sound, RefKind::Room, RefKind::Path,
+                                        RefKind::Script, RefKind::Font, RefKind::Timeline, RefKind::Shader,
+                                        RefKind::Sequence, RefKind::AnimCurve, RefKind::ParticleSystem};
+    if (gTypedRefs && assetType == 13) return Value::ref(RefKind::Tileset, index);
+    if (gTypedRefs && assetType >= 0 && assetType < static_cast<int>(std::size(kinds))) return Value::ref(kinds[assetType], index);
+    return Value(static_cast<double>(index));
+}
+
+bool VM::truth(const Value& v) {
+    if (!v.isString()) return v.truthy();
+    const std::string& s = v.str();
+    if (s == "true" || s == "false") return s == "true";
+    char* end = nullptr;
+    double d = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() && rt_.dw.gen.gms2) error("unable to convert string \"" + s + "\" to bool");
+    return rt_.dw.gen.gms2 && d > 0.5;
+}
+
+void VM::error(const std::string& msg) {
+    for (const Frame* f : frames_)
+        if (!f->tries.empty()) throw GMLError(msg);
+    warnOnce("error:" + msg, msg + " in " + currentCodeName());
+}
+
 void VM::warnOnce(const std::string& key, const std::string& msg) {
     if (!warned_.insert(key).second) return;
     rt_.report(key.compare(0, 3, "fn:") == 0 ? Runner::DiagKind::Unimplemented : Runner::DiagKind::Warning, msg);
@@ -146,15 +210,15 @@ Value* VM::findGlobal(int32_t id) {
 }
 
 Value VM::getInstanceVar(Instance* inst, int32_t id) {
-    if (Value* v = inst->vars.find(id)) return *v;
-    return Value();
+    const Value* v = instanceSlot(inst, id, false);  // its constructor's statics included
+    return v ? *v : Value();
 }
 
 void VM::setInstanceVar(Instance* inst, int32_t id, Value v) { inst->vars.getOrCreate(id) = std::move(v); }
 
 static int16_t instanceBuiltin(std::string_view name) {
     int16_t b = builtinVarId(name);
-    return b >= 0 && (b <= BV_timeline_loop || b == BV_layer) ? b : -1;
+    return b >= 0 && (b <= BV_timeline_loop || b == BV_layer || (b >= BV_phy_active && b <= BV_phy_speed_y)) ? b : -1;
 }
 Value VM::memberGet(Instance* inst, int32_t id) {
     if (!inst->structObj)
@@ -171,7 +235,7 @@ void VM::memberSet(Instance* inst, int32_t id, Value v) {
 }
 bool VM::memberExists(Instance* inst, int32_t id) {
     if (!inst->structObj && instanceBuiltin(varName(id)) >= 0) return true;
-    return inst->vars.find(id) != nullptr;
+    return instanceSlot(inst, id, false) != nullptr;  // its constructor's statics included
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,28 +358,34 @@ static bool bothStrings(const Value& a, const Value& b) { return a.isString() &&
 static Value arith(Op op, const Value& a, const Value& b) {
     if (op == Op::Add && bothStrings(a, b)) return Value(a.str() + b.str());
     if (a.isString() || b.isString()) {
-        // GameMaker raises an error here; keep going with a best-effort result.
-        if (op == Op::Add) return Value(a.toString() + b.toString());
+        // GameMaker stops with an error for "a" + 1 too.
+        if (op == Op::Add) {
+            if (gStringVM) gStringVM->error("unable to add a string and a number");
+            return Value(a.toString() + b.toString());
+        }
         throw GMLError(std::string("illegal string operation in ") + opName(op));
     }
     bool integral = a.isIntegral() && b.isIntegral();
     if (integral) {
+        // Only an int64 makes the result one: whole number literals and booleans are numbers.
+        bool wide = a.type() == VT::Int64 || b.type() == VT::Int64;
+        auto whole = [wide](int64_t v) { return wide ? Value::i64(v) : Value(static_cast<double>(v)); };
         int64_t x = a.rawInt(), y = b.rawInt();
         bool bools = a.type() == VT::Bool && b.type() == VT::Bool;
         switch (op) {
-            case Op::Add: return Value::i64(x + y);
-            case Op::Sub: return Value::i64(x - y);
-            case Op::Mul: return Value::i64(x * y);
+            case Op::Add: return whole(x + y);
+            case Op::Sub: return whole(x - y);
+            case Op::Mul: return whole(x * y);
             // `/` is a real division and by zero gives infinity or NaN as IEEE floats do, in
             // GMS 1.4 as well (8 / (lives + 1) with -1 lives, as in a game tested); only `div` and `mod`
             // by zero are errors.
             case Op::Div: return Value(static_cast<double>(x) / static_cast<double>(y));
             case Op::Rem:
                 if (y == 0) throw GMLError("division by zero (div)");
-                return Value::i64(x / y);
+                return whole(x / y);
             case Op::Mod:
                 if (y == 0) throw GMLError("division by zero (mod)");
-                return Value::i64(x % y);
+                return whole(x % y);
             case Op::And: return bools ? Value::boolean(x & y) : Value::i64(x & y);
             case Op::Or: return bools ? Value::boolean(x | y) : Value::i64(x | y);
             case Op::Xor: return bools ? Value::boolean(x ^ y) : Value::i64(x ^ y);
@@ -366,7 +436,11 @@ static bool compare(const Value& a, const Value& b, CmpKind k, bool gms2) {
         double x, y;
         bool ok = gms2 && (a.isString() ? numericString(a.str(), x) && b.isNumeric() && ((y = b.num()), true)
                                         : numericString(b.str(), y) && a.isNumeric() && ((x = a.num()), true));
-        if (!ok) return k == CmpKind::NE;
+        if (!ok) {
+            // Whether a word is less than a number isn't defined: GameMaker stops with an error.
+            if (gms2 && k != CmpKind::EQ && k != CmpKind::NE && gStringVM) gStringVM->error("unable to compare a string and a number");
+            return k == CmpKind::NE;
+        }
         c = std::fabs(x - y) <= gCompareEpsilon ? 0 : (x < y ? -1 : 1);
     } else if (a.isArray() || b.isArray() || a.isObject() || b.isObject() || a.isMethod() || b.isMethod()) {
         bool eq = a.type() == b.type() &&
@@ -419,7 +493,7 @@ static Value convert(Value v, DataType to, DataType from) {
     switch (to) {
         case DataType::Boolean:
             if (v.type() == VT::Bool) return v;
-            return Value::boolean(v.truthy());
+            return Value::boolean(gStringVM->truth(v));
         case DataType::Int32:
             if (v.isNumeric()) return Value::i32(v.toInt());
             return v;
@@ -594,6 +668,7 @@ Value VM::readVar(Frame& f, int32_t target, Instance* direct, const VarInfo& v, 
             if (Value r; runtimeName(v.name, r)) return r;
         }
         if (!slot) {
+            if (direct && direct->structObj && rt_.dw.gen.gms2) error("variable " + std::string(v.name) + " not set before reading it");
             if (rt_.dw.options.flags & OPT_UNINIT_VARS_ZERO) return Value(0.0);
             warnOnce("unset:" + std::string(v.name),
                      "variable " + std::string(v.name) + " read before being set in " + currentCodeName());
@@ -691,6 +766,7 @@ void VM::writeVar(Frame& f, int32_t target, Instance* direct, const VarInfo& v, 
 
 Value VM::functionValue(int32_t funcIndex) {
     auto* m = new GMMethod();
+    m->isMethod = false;
     if (funcIndex >= 0 && static_cast<size_t>(funcIndex) < funcs_.size()) {
         const FuncInfo& fi = funcs_[funcIndex];
         m->code = fi.code;
@@ -734,6 +810,7 @@ bool VM::runtimeName(std::string_view name, Value& out) {
 
 Value VM::scriptValue(int32_t scriptIndex) {
     auto* m = new GMMethod();
+    m->isMethod = false;
     m->script = scriptIndex;
     m->code = scriptCode(scriptIndex);
     return Value::fromMethod(m);
@@ -822,11 +899,39 @@ Value VM::newStruct(Instance* creator) {
 // ---------------------------------------------------------------------------------------------
 // Execution
 
+// What catch gets: a thrown value as it is; for a runtime error the struct GameMaker passes
+// (message, longMessage, script, stacktrace).
+Value VM::exceptionValue(const std::exception& e, int32_t code, Instance* self) {
+    if (auto* t = dynamic_cast<const GMLThrow*>(&e)) return t->value;
+    std::string message = e.what();
+    if (size_t at = message.find(" @"); at != std::string::npos) message.resize(at);
+    std::string script = code >= 0 ? std::string(rt_.dw.code[code].name) : "";
+    Value exception = newStruct(self);
+    Instance* s = exception.obj()->inst;
+    memberSet(s, varIdForName("message"), Value(message));
+    memberSet(s, varIdForName("longMessage"), Value("ERROR in action number 1\n" + message));
+    memberSet(s, varIdForName("script"), Value(script));
+    Value trace = Value::newArray();
+    trace.writableArray()->rows.assign(1, {Value(script)});
+    memberSet(s, varIdForName("stacktrace"), trace);
+    return exception;
+}
+
 Value VM::run(int32_t code, Instance* self, Instance* other, int argc, Value* args) {
     try {
         return call(code, self, other, argc, args);
     } catch (const GMLError& e) {
         rt_.report(Runner::DiagKind::Error, "error in " + std::string(rt_.dw.code[code].name) + ": " + e.what());
+        // The game's own handler, once. GameMaker then ends the game; here it goes on, as without one.
+        if (!rt_.unhandledHandler.isUndefined()) {
+            Value handler = std::move(rt_.unhandledHandler), exception = exceptionValue(e, code, self);
+            rt_.unhandledHandler = Value();
+            try {
+                callValue(handler, self, other, 1, &exception);
+            } catch (const std::exception& e2) {
+                rt_.report(Runner::DiagKind::Error, std::string("error in the exception handler: ") + e2.what());
+            }
+        }
     } catch (const std::exception& e) {
         rt_.report(Runner::DiagKind::Error,
                    "internal error in " + std::string(rt_.dw.code[code].name) + ": " + e.what());
@@ -971,7 +1076,10 @@ Value VM::execute(Frame& f) {
                 VarKind kind = static_cast<VarKind>(c.aux);
                 // `x = true` pops a bool-typed 1 (pop.v.b): store a real bool.
                 auto typed = [&](Value x) {
-                    return c.t2 == DataType::Boolean && x.type() != VT::Bool ? Value::boolean(x.truthy()) : x;
+                    if (c.t2 == DataType::Boolean && x.type() != VT::Bool) return Value::boolean(x.truthy());
+                    // Whole number literals are stored as plain numbers.
+                    if (c.t2 == DataType::Int32 || c.t2 == DataType::Int16) return Value(x.isNumeric() ? Value(x.num()) : x);
+                    return x;
                 };
                 if (kind == VarKind::Array) {
                     Value val, tv;
@@ -1058,6 +1166,7 @@ Value VM::execute(Frame& f) {
                 if (sp_ <= base) throw GMLError("stack underflow");
                 Value& top = stk[sp_ - 1];
                 if (c.t2 != DataType::Variable || c.t1 == DataType::Boolean) top = convert(std::move(top), c.t2, c.t1);
+                else if (top.type() == VT::Int32 && c.t1 != DataType::Variable) top = Value(top.num());  // a literal
                 sizes[sp_ - 1] = typeSize(c.t2);
                 break;
             }
@@ -1122,7 +1231,7 @@ Value VM::execute(Frame& f) {
             }
             case Op::Neg: {
                 Value a = pop();
-                if (a.isIntegral()) push(Value::i64(-a.rawInt()), typeSize(c.t1));
+                if (a.type() == VT::Int64) push(Value::i64(-a.rawInt()), typeSize(c.t1));
                 else push(Value(-a.num()), typeSize(c.t1));
                 break;
             }
@@ -1137,14 +1246,14 @@ Value VM::execute(Frame& f) {
                 pc = c.target;
                 continue;
             case Op::Bt:
-                if (pop().truthy()) {
+                if (truth(pop())) {
                     if (static_cast<size_t>(c.target) <= pc) checkLoop();
                     pc = c.target;
                     continue;
                 }
                 break;
             case Op::Bf:
-                if (!pop().truthy()) {
+                if (!truth(pop())) {
                     if (static_cast<size_t>(c.target) <= pc) checkLoop();
                     pc = c.target;
                     continue;
@@ -1278,7 +1387,7 @@ Value VM::execute(Frame& f) {
                         int32_t type = static_cast<int32_t>((static_cast<uint32_t>(c.imm.i) >> 24) & 0xFF);
                         int32_t index = static_cast<int32_t>(c.imm.i & 0xFFFFFF);
                         if (type == 5) push(scriptValue(index), 16);  // script
-                        else push(Value(static_cast<double>(index)), 16);
+                        else push(assetRef(type, index), 16);
                         break;
                     }
                     case -10:  // chknullish: is the top of the stack undefined?
@@ -1378,25 +1487,8 @@ bool VM::enterCatch(Frame& f, const GMLError& e, size_t& pc) {
     env_.resize(h.env);
     f.self = h.self;
     f.other = h.other;
-    Value exception;
-    if (auto* t = dynamic_cast<const GMLThrow*>(&e)) {
-        exception = t->value;
-    } else {
-        // A runtime error: the struct GameMaker passes (message, longMessage, script, stacktrace).
-        std::string message = e.what();
-        if (size_t at = message.find(" @"); at != std::string::npos) message.resize(at);
-        std::string script = f.codeIndex >= 0 ? std::string(rt_.dw.code[f.codeIndex].name) : "";
-        exception = newStruct(f.self);
-        Instance* s = exception.obj()->inst;
-        memberSet(s, varIdForName("message"), Value(message));
-        memberSet(s, varIdForName("longMessage"), Value("ERROR in action number 1\n" + message));
-        memberSet(s, varIdForName("script"), Value(script));
-        Value trace = Value::newArray();
-        trace.writableArray()->rows.assign(1, {Value(script)});
-        memberSet(s, varIdForName("stacktrace"), trace);
-    }
     sizes_[sp_] = 16;
-    stack_[sp_++] = std::move(exception);
+    stack_[sp_++] = exceptionValue(e, f.codeIndex, f.self);
     pc = target;
     return true;
 }

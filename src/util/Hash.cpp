@@ -108,4 +108,13 @@ std::string sha1Hex(const uint8_t* data, size_t n) {
     return hex(out, 20);
 }
 
+uint32_t crc32(const uint8_t* p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
 }  // namespace gm

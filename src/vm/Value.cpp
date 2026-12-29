@@ -103,6 +103,7 @@ int64_t Value::toInt64() const {
             return static_cast<int64_t>(d);
         }
         case VT::Int32: case VT::Int64: case VT::Bool: return u_.i;
+        case VT::Ref: return static_cast<int32_t>(u_.i);
         default: return 0;
     }
 }
@@ -124,7 +125,21 @@ std::string formatReal(double d) {
 }
 
 std::string_view (*gVarNameForString)(int32_t id) = nullptr;
-bool gGms2Strings = false;
+bool (*gStructToString)(GMObject* o, std::string& out) = nullptr;
+std::string_view (*gRefName)(RefKind kind, int32_t id) = nullptr;
+bool gRealBools = false;
+bool gTypedRefs = false;
+const char* const kRefKindNames[] = {
+    "object", "sprite", "sound", "room", "path", "script", "font", "timeline", "shader", "sequence", "animcurve",
+    "particle system", "tileset", "instance", "ds_list", "ds_map", "ds_grid", "ds_stack", "ds_queue", "ds_priority",
+    "buffer", "layer", "tilemap", "surface", "particle type", "particle emitter", "instance",
+};
+
+static std::string refString(RefKind kind, int32_t id) {
+    std::string_view name = gRefName ? gRefName(kind, id) : std::string_view();
+    return std::string("ref ") + kRefKindNames[static_cast<size_t>(kind)] + " " +
+           (name.empty() ? std::to_string(id) : std::string(name));
+}
 
 // GML text for a value inside an array or struct: strings are quoted there.
 static std::string nestedString(const Value& v, int depth);
@@ -140,7 +155,9 @@ static std::string containerString(const Value& v, int depth) {
         return out + " ]";
     }
     GMObject* o = v.obj();
-    std::string out = "{ ";
+    std::string out;
+    if (gStructToString && gStructToString(o, out)) return out;
+    out = "{ ";
     bool first = true;
     o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) {
         if (!first) out += ", ";
@@ -148,7 +165,7 @@ static std::string containerString(const Value& v, int depth) {
         out += gVarNameForString ? std::string(gVarNameForString(id)) : std::to_string(id);
         out += " : " + nestedString(x, depth + 1);
     });
-    return out + (first ? "}" : " }");
+    return out + " }";
 }
 
 static std::string nestedString(const Value& v, int depth) {
@@ -161,11 +178,13 @@ std::string Value::toString() const {
     switch (t_) {
         case VT::Real: return formatReal(u_.r);
         case VT::String: return u_.s->s;
-        case VT::Int32: case VT::Int64: return std::to_string(u_.i);
-        case VT::Bool: return gGms2Strings ? (u_.i ? "true" : "false") : std::to_string(u_.i);
+        case VT::Int32: case VT::Int64: case VT::Bool: return std::to_string(u_.i);
+        case VT::Ref: return refString(refKind(), toInt());
         case VT::Undefined: return "undefined";
         case VT::Array: case VT::Object: return containerString(*this, 0);
-        case VT::Method: return "function";
+        case VT::Method:
+            if (gTypedRefs && !u_.m->isMethod && u_.m->script >= 0) return refString(RefKind::Script, u_.m->script);
+            return "function";
         case VT::Ptr: {
             char buf[32];
             snprintf(buf, sizeof buf, "%p", u_.p);

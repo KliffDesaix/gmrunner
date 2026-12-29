@@ -210,6 +210,9 @@ void Graphics::init(bool enabled) {
     enabled_ = enabled;
     r_.init(enabled, rt_.glES);
     const DataWin& dw = rt_.dw;
+    // The game option "interpolate colours between pixels".
+    setTexFilter(dw.options.flags & OPT_INTERPOLATE);
+    presentLinear = texFilter_;
     pages_.resize(dw.textures.size());
     // Only the pages' sizes now (sprite UVs need them); their pixels when first drawn.
     for (size_t i = 0; i < dw.textures.size(); i++)
@@ -383,15 +386,18 @@ uint32_t glFactor(int bm) {
 }
 
 void Graphics::setBlendMode(int mode) {
-    blendMode_ = mode;
+    int eq = 1;
     switch (mode) {
         case 1: blendSrc_ = 5; blendDst_ = 2; break;   // bm_add
         case 2: blendSrc_ = 5; blendDst_ = 4; break;   // bm_max
         case 3: blendSrc_ = 1; blendDst_ = 4; break;   // bm_subtract
+        case 4: blendSrc_ = 2; blendDst_ = 2; eq = 4; break;  // bm_min
+        case 5: blendSrc_ = 5; blendDst_ = 2; eq = 5; break;  // bm_reverse_subtract
         default: blendSrc_ = 5; blendDst_ = 6; break;  // bm_normal
     }
     blendSrcA_ = blendSrc_;
     blendDstA_ = blendDst_;
+    blendEq_ = blendEqA_ = eq;
     setAlphaBlend(alphaBlend_);
 }
 
@@ -406,19 +412,38 @@ void Graphics::setBlendModeExtSepAlpha(int src, int dst, int srcAlpha, int dstAl
 }
 
 void Graphics::setBlendEquation(int eq, int eqAlpha) {
-    auto valid = [](int e) {  // add, min, max, subtract, reverse subtract
-        return e == 0x8006 || e == 0x8007 || e == 0x8008 || e == 0x800A || e == 0x800B ? e : 0x8006;
-    };
+    auto valid = [](int e) { return e >= 1 && e <= 5 ? e : 1; };
     blendEq_ = valid(eq);
     blendEqA_ = valid(eqAlpha);
     setAlphaBlend(alphaBlend_);
+}
+
+// The mode whose factors are set, or -1.
+int Graphics::blendMode() const {
+    if (blendSrc_ != blendSrcA_ || blendDst_ != blendDstA_) return -1;
+    if (blendSrc_ == 5 && blendDst_ == 6) return 0;
+    if (blendSrc_ == 5 && blendDst_ == 2) return 1;
+    if (blendSrc_ == 5 && blendDst_ == 4) return 2;
+    if (blendSrc_ == 1 && blendDst_ == 4) return 3;
+    return -1;
+}
+
+// GameMaker's "subtract" takes the drawn colour away from what is there: GL's reverse subtract.
+static uint32_t glEquation(int eq) {
+    switch (eq) {
+        case 2: return gl::MAX_;
+        case 3: return gl::FUNC_REVERSE_SUBTRACT;
+        case 4: return gl::MIN_;
+        case 5: return gl::FUNC_SUBTRACT;
+        default: return gl::FUNC_ADD;
+    }
 }
 
 void Graphics::setAlphaBlend(bool on) {
     alphaBlend_ = on;
     if (on) {
         r_.setBlend(glFactor(blendSrc_), glFactor(blendDst_), glFactor(blendSrcA_), glFactor(blendDstA_),
-                    static_cast<uint32_t>(blendEq_), static_cast<uint32_t>(blendEqA_));
+                    glEquation(blendEq_), glEquation(blendEqA_));
     } else {
         r_.setBlend(gl::ONE, gl::ZERO, gl::ONE, gl::ZERO, gl::FUNC_ADD);
     }
@@ -443,16 +468,15 @@ void Graphics::shaderUniformWorldMatrix(int location) {
     if (shader_ >= 0) r_.setUniformMatrix(shader_, location, r_.worldMatrix());
 }
 Graphics::GpuState Graphics::gpuState() const {
-    return {blendSrc_, blendDst_, blendSrcA_, blendDstA_, blendMode_, alphaBlend_, alphaTest_, alphaRef_,
+    return {blendSrc_, blendDst_, blendSrcA_, blendDstA_, alphaBlend_, alphaTest_, alphaRef_,
             {colorMask_[0], colorMask_[1], colorMask_[2], colorMask_[3]}, fogOn_, fogColor_, texFilter_,
-            zTest_, zWrite_, zFunc_, cull_, blendEq_, blendEqA_};
+            zTest_, zWrite_, zFunc_, cull_, blendEq_, blendEqA_, texRepeat, fogStart, fogEnd};
 }
 void Graphics::setGpuState(const GpuState& st) {
     blendSrc_ = st.blendSrc;
     blendDst_ = st.blendDst;
     blendSrcA_ = st.blendSrcA;
     blendDstA_ = st.blendDstA;
-    blendMode_ = st.blendMode;
     blendEq_ = st.blendEq;
     blendEqA_ = st.blendEqA;
     setAlphaBlend(st.alphaBlend);
@@ -460,7 +484,10 @@ void Graphics::setGpuState(const GpuState& st) {
     setAlphaTest(st.alphaTest);
     setColorWrite(st.colorMask[0], st.colorMask[1], st.colorMask[2], st.colorMask[3]);
     setFog(st.fog, st.fogColor);
+    fogStart = st.fogStart;
+    fogEnd = st.fogEnd;
     setTexFilter(st.filter);
+    if (st.repeat != texRepeat) setTexRepeat(st.repeat);
     zTest_ = st.zTest;
     zWrite_ = st.zWrite;
     zFunc_ = st.zFunc;
@@ -573,7 +600,12 @@ void Graphics::drawTexRect4(uint32_t tex, int texW, int texH, double sx, double 
     double lxs[4] = {lx, lx + lw, lx + lw, lx};
     double lys[4] = {ly, ly, ly + lh, ly + lh};
     double px[4], py[4];
-    double r = rot * M_PI / 180.0, ca = std::cos(r), sa = std::sin(r);
+    double ca = 1, sa = 0;
+    if (rot != 0) {
+        double r = rot * M_PI / 180.0;
+        ca = std::cos(r);
+        sa = std::sin(r);
+    }
     for (int i = 0; i < 4; i++) {
         double qx = lxs[i] * xs, qy = lys[i] * ys;
         px[i] = x + qx * ca + qy * sa;
@@ -822,11 +854,14 @@ void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline
     if (x1 > x2) std::swap(x1, x2);
     if (y1 > y2) std::swap(y1, y2);
     uint32_t c[4] = {packColor(c1, a), packColor(c2, a), packColor(c3, a), packColor(c4, a)};
+    const double end = rt_.dw.gen.plainShapes ? 0 : 1;
     if (!outline) {
-        double px[4] = {x1, x2 + 1, x2 + 1, x1}, py[4] = {y1, y1, y2 + 1, y2 + 1};
+        double px[4] = {x1, x2 + end, x2 + end, x1}, py[4] = {y1, y1, y2 + end, y2 + end};
         drawQuad(r_.whiteTexture(), px, py, 0, 0, 1, 1, c);
         return;
     }
+    // Lines at whole coordinates lie between two pixels; GameMaker's end up in the upper left ones.
+    if (rt_.dw.gen.plainShapes) x1--, y1--, x2--, y2--;
     auto bar = [&](double ax, double ay, double bx, double by, uint32_t ca, uint32_t cb) {
         double px[4] = {ax, bx, bx, ax}, py[4] = {ay, ay, by, by};
         const uint32_t cc[4] = {ca, cb, cb, ca};
@@ -838,11 +873,37 @@ void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline
     bar(x2, y1 + 1, x2 + 1, y2, c[1], c[1]);
 }
 
+void Graphics::drawPolyline(const std::vector<Vertex>& points) {
+    std::vector<Vertex> v;
+    for (size_t i = 1; i < points.size(); i++) {
+        v.push_back(points[i - 1]);
+        v.push_back(points[i]);
+    }
+    r_.setTexture(r_.whiteTexture());
+    r_.add(Renderer::LINES, v.data(), static_cast<int>(v.size()));
+}
+
+void Graphics::drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a) {
+    const uint32_t c[3] = {c1, c2, c3};
+    if (outline && !rt_.dw.gen.plainShapes) {
+        for (int i = 0; i < 3; i++) {
+            int k = (i + 1) % 3;
+            drawLine(xy[i * 2], xy[i * 2 + 1], xy[k * 2], xy[k * 2 + 1], 1, c[i], c[k], a);
+        }
+        return;
+    }
+    primitiveBegin(outline ? 3 : 4);
+    for (int i = 0; i < (outline ? 4 : 3); i++) primitiveVertex(xy[i % 3 * 2], xy[i % 3 * 2 + 1], c[i % 3], a);
+    primitiveEnd();
+}
+
 void Graphics::drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a) {
-    x1 += 0.5;
-    y1 += 0.5;
-    x2 += 0.5;
-    y2 += 0.5;
+    if (rt_.dw.gen.plainShapes && width == 1) {
+        auto at = [&](double x, double y, uint32_t c) { return Vertex{static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a), 0, 0}; };
+        drawPolyline({at(x1, y1, c1), at(x2, y2, c2)});
+        return;
+    }
+    if (!rt_.dw.gen.plainShapes) x1 += 0.5, y1 += 0.5, x2 += 0.5, y2 += 0.5;
     double dx = x2 - x1, dy = y2 - y1, len = std::sqrt(dx * dx + dy * dy);
     double nx, ny;
     if (len < 1e-9) {
@@ -870,6 +931,14 @@ void Graphics::drawEllipse(double x1, double y1, double x2, double y2, bool outl
     uint32_t inner = packColor(c1, a), outer = packColor(c2, a);
     r_.setTexture(r_.whiteTexture());
     std::vector<Vertex> v;
+    if (outline && rt_.dw.gen.plainShapes) {
+        for (int i = 0; i <= n; i++) {
+            double t = 2 * M_PI * i / n;
+            v.push_back({static_cast<float>(cx + rx * std::cos(t)), static_cast<float>(cy + ry * std::sin(t)), 0, outer, 0, 0});
+        }
+        drawPolyline(v);
+        return;
+    }
     for (int i = 0; i < n; i++) {
         double t0 = 2 * M_PI * i / n, t1 = 2 * M_PI * (i + 1) / n;
         double ax = cx + rx * std::cos(t0), ay = cy + ry * std::sin(t0);
@@ -885,7 +954,7 @@ void Graphics::drawEllipse(double x1, double y1, double x2, double y2, bool outl
     if (!v.empty()) r_.add(Renderer::TRIANGLES, v.data(), static_cast<int>(v.size()));
 }
 
-void Graphics::drawPoint(double x, double y, uint32_t c, double a) { drawRect(x, y, x, y, false, c, c, c, c, a); }
+void Graphics::drawPoint(double x, double y, uint32_t c, double a) { drawRect(x, y, x, y, true, c, c, c, c, a); }
 
 // ---------------------------------------------------------------------------------------------
 // Particle shapes. Alpha masks approximating GameMaker's built-in images: the same sizes,
@@ -988,14 +1057,22 @@ void Graphics::drawParticleShape(int shape, double x, double y, double xs, doubl
 
 void Graphics::primitiveBegin(int kind, int texture) {
     primKind_ = kind;
-    int w, h;
+    int w = 0, h = 0;
     if (!textureInfo(texture, primTex_, w, h)) primTex_ = r_.whiteTexture();
+    primUv_[0] = primUv_[1] = 0, primUv_[2] = primUv_[3] = 1;
+    if (int item = texture - kItemTexBase; item >= 0 && static_cast<size_t>(item) < rt_.dw.tpag.size() && w > 0 && h > 0) {
+        const TexturePageItem& t = rt_.dw.tpag[item];
+        primUv_[0] = float(t.srcX) / w, primUv_[1] = float(t.srcY) / h, primUv_[2] = float(t.srcW) / w, primUv_[3] = float(t.srcH) / h;
+    }
     prim_.clear();
 }
 
 bool Graphics::textureInfo(double handle, uint32_t& tex, int& w, int& h) {
     int id = static_cast<int>(handle);
-    if (id >= kSurfaceTexBase) {
+    if (id >= kItemTexBase) {
+        size_t item = static_cast<size_t>(id - kItemTexBase);
+        id = item < rt_.dw.tpag.size() ? rt_.dw.tpag[item].texture : -1;
+    } else if (id >= kSurfaceTexBase) {
         int sid = id - kSurfaceTexBase;
         if (!surfaceExists(sid)) return false;
         int t = surfaces_[sid];
@@ -1013,7 +1090,7 @@ bool Graphics::textureInfo(double handle, uint32_t& tex, int& w, int& h) {
 
 int Graphics::spriteTexture(int sprite, double subimg) const {
     int tp = spriteFrame(sprite, subimg);
-    return tp < 0 ? -1 : rt_.dw.tpag[tp].texture;
+    return tp < 0 ? -1 : kItemTexBase + tp;
 }
 
 bool Graphics::spriteUVs(int sprite, double subimg, double (&out)[8]) const {
@@ -1046,7 +1123,7 @@ void Graphics::drawSpritePos(int sprite, double subimg, const double (&px)[4], c
     double uv[8];
     if (!spriteUVs(sprite, subimg, uv)) return;
     uint32_t c = packColor(0xFFFFFF, std::min(1.0, a));
-    drawQuad(page(spriteTexture(sprite, subimg)).tex, px, py, uv[0], uv[1], uv[2], uv[3], {c, c, c, c});
+    drawQuad(page(rt_.dw.tpag[spriteFrame(sprite, subimg)].texture).tex, px, py, uv[0], uv[1], uv[2], uv[3], {c, c, c, c});
 }
 
 void Graphics::drawSpriteAffine(int sprite, double subimg, const double (&m)[6], uint32_t col, double a) {
@@ -1078,8 +1155,8 @@ void Graphics::drawSpriteAffine(int sprite, double subimg, const double (&m)[6],
 }
 
 void Graphics::primitiveVertex(double x, double y, uint32_t c, double a, double u, double v) {
-    prim_.push_back({static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a), static_cast<float>(u),
-                     static_cast<float>(v)});
+    prim_.push_back({static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a),
+                     primUv_[0] + static_cast<float>(u) * primUv_[2], primUv_[1] + static_cast<float>(v) * primUv_[3]});
 }
 
 void Graphics::primitiveEnd() {
@@ -1131,6 +1208,25 @@ void Graphics::drawClear(uint32_t c, double a) { r_.clear(c, a); }
 
 // ---------------------------------------------------------------------------------------------
 // Fonts and text
+
+std::vector<uint8_t> Graphics::itemPixels(int tpag) {
+    if (tpag < 0 || static_cast<size_t>(tpag) >= rt_.dw.tpag.size()) return {};
+    const TexturePageItem& t = rt_.dw.tpag[tpag];
+    if (t.texture < 0 || static_cast<size_t>(t.texture) >= rt_.dw.textures.size()) return {};
+    static int decoded = -1;  // the page last asked for: masks are made frame by frame
+    static std::vector<uint8_t> px;
+    static int w = 0, h = 0;
+    if (decoded != t.texture) {
+        std::string err;
+        decoded = decodeTexture(rt_.dw.textures[t.texture], px, w, h, err, rt_.gameDir) ? t.texture : -1;
+        if (decoded < 0) return {};
+    }
+    std::vector<uint8_t> out(static_cast<size_t>(t.srcW) * t.srcH * 4);
+    for (int y = 0; y < t.srcH && t.srcY + y < h; y++)
+        for (int x = 0; x < t.srcW && t.srcX + x < w; x++)
+            std::memcpy(&out[(static_cast<size_t>(y) * t.srcW + x) * 4], &px[(static_cast<size_t>(t.srcY + y) * w + t.srcX + x) * 4], 4);
+    return out;
+}
 
 void Graphics::opaqueColumns(int tpag, int& first, int& last) {
     first = last = -1;
@@ -1197,8 +1293,7 @@ bool Graphics::replaceSpriteFont(int font, int sprite, const std::u32string& map
     rec.spriteFont = true;
     rec.sprite = sprite;
     rec.height = s.height;
-    double total = 0;
-    int counted = 0;
+    double widest = 0;
     for (size_t i = 0; i < map.size() && i < s.frames.size(); i++) {
         Glyph g;
         g.frame = static_cast<int>(i);
@@ -1217,12 +1312,11 @@ bool Graphics::replaceSpriteFont(int font, int sprite, const std::u32string& map
         }
         g.advance = g.width + sep;
         rec.glyphs[map[i]] = g;
-        total += g.width;
-        counted++;
+        widest = std::max(widest, static_cast<double>(g.width));
     }
     auto sp = rec.glyphs.find(U' ');
     if (sp != rec.glyphs.end()) rec.spaceAdvance = sp->second.advance;
-    else rec.spaceAdvance = (proportional && counted ? total / counted : s.width) + sep;
+    else rec.spaceAdvance = (widest > 0 ? widest : s.width) + sep;
     fonts_[font] = std::move(rec);
     return true;
 }
@@ -1291,7 +1385,10 @@ uint32_t Graphics::ttfTexture(TtfFont& t) {
     return t.tex;
 }
 
-double Graphics::fontPoints(int font) const { return fontExists(font) ? fonts_[font].points : 0; }
+double Graphics::fontPoints(int font) const {
+    if (!fontExists(font)) return 0;
+    return fonts_[font].spriteFont ? 12 : fonts_[font].points;  // GameMaker gives sprite fonts size 12
+}
 
 bool Graphics::runtimeFontInfo(int font, RuntimeFontInfo& out) const {
     if (!fontExists(font) || fonts_[font].dataFont >= 0) return false;
@@ -1419,11 +1516,21 @@ double Graphics::stringHeight(const std::string& s, double sep, double w) {
     FontRec* f = currentFont();
     if (f) bakeGlyphs(*f, text);
     layoutLines(text, w, sep, f, lines, widths, lh);
-    return lh * lines.size();
+    if (text.empty() && rt_.dw.gen.gms2) return 0;
+    return lh * (lines.size() - 1) + (f ? f->height : lh);  // the last line has its own height
+}
+
+static uint32_t mixColour(uint32_t a, uint32_t b, double t) {
+    uint32_t out = 0;
+    for (int sh = 0; sh < 24; sh += 8) {
+        double ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
+        out |= (static_cast<uint32_t>(std::lround(ca + (cb - ca) * t)) & 0xFF) << sh;
+    }
+    return out;
 }
 
 void Graphics::drawText(double x, double y, const std::string& s, double sep, double w, double xs, double ys,
-                        double rot, uint32_t c1, uint32_t, uint32_t, uint32_t, double a) {
+                        double rot, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a) {
     FontRec* f = currentFont();
     if (!f || !f->live) return;
     std::vector<std::u32string> lines;
@@ -1445,6 +1552,10 @@ void Graphics::drawText(double x, double y, const std::string& s, double sep, do
     const Font* df = f->dataFont >= 0 ? &rt_.dw.fonts[f->dataFont] : nullptr;
     for (size_t li = 0; li < lines.size(); li++) {
         double lx = halign == 1 ? -std::floor(widths[li] / 2) : (halign == 2 ? -widths[li] : 0);
+        // The four corner colours belong to the line: every character takes its share of the width.
+        const bool plain = c1 == c2 && c1 == c3 && c1 == c4;
+        const double start = lx;
+        uint32_t cols[4] = {packColor(c1, a), packColor(c2, a), packColor(c3, a), packColor(c4, a)};
         for (char32_t c : lines[li]) {
             auto it = f->glyphs.find(c);
             if (it == f->glyphs.end()) {
@@ -1452,25 +1563,35 @@ void Graphics::drawText(double x, double y, const std::string& s, double sep, do
                 continue;
             }
             const Glyph& g = it->second;
+            if (!plain && widths[li] > 0) {
+                double l = (lx - start) / widths[li], r = (lx - start + g.advance) / widths[li];
+                cols[0] = packColor(mixColour(c1, c2, l), a), cols[1] = packColor(mixColour(c1, c2, r), a);
+                cols[2] = packColor(mixColour(c4, c3, r), a), cols[3] = packColor(mixColour(c4, c3, l), a);
+            }
             double qx = lx * xs, qy = ly * ys;
             double wx = x + qx * ca + qy * sa, wy = y - qx * sa + qy * ca;
             if (f->spriteFont) {
                 // Sprite fonts never draw the space, only advance past it (YoYo's
                 // Draw_Sprite_String): a font tested has a mark in its space frame.
                 const Sprite& sp = rt_.dw.sprites[f->sprite];
-                if (c != U' ' && g.frame >= 0 && static_cast<size_t>(g.frame) < sp.frames.size())
-                    drawTpag(sp.frames[g.frame], wx, wy, g.offset, 0, xs, ys, rot, c1, a);
+                if (c != U' ' && g.frame >= 0 && static_cast<size_t>(g.frame) < sp.frames.size()) {
+                    const TexturePageItem& t = rt_.dw.tpag[std::max(0, sp.frames[g.frame])];
+                    if (sp.frames[g.frame] < 0 || t.texture < 0 || static_cast<size_t>(t.texture) >= pages_.size()) continue;
+                    const Page& p = page(t.texture);
+                    drawTexRect4(p.tex, p.w, p.h, t.srcX, t.srcY, t.srcW, t.srcH, t.tgtX - g.offset, t.tgtY, t.tgtW,
+                                 t.tgtH, wx, wy, xs, ys, rot, cols);
+                }
             } else if (ttf) {
                 if (g.aw > 0 && ttfTex)
-                    drawTexRect(ttfTex, ttf->texW, ttf->texH, g.ax, g.ay, g.aw, g.ah, g.offset, 0, g.aw, g.ah, wx, wy,
-                                xs, ys, rot, c1, a);
+                    drawTexRect4(ttfTex, ttf->texW, ttf->texH, g.ax, g.ay, g.aw, g.ah, g.offset, 0, g.aw, g.ah, wx, wy,
+                                 xs, ys, rot, cols);
             } else if (df && df->tpag >= 0) {
                 const auto& gl = df->glyphs[g.dataIndex];
                 const TexturePageItem& t = rt_.dw.tpag[df->tpag];
                 if (t.texture >= 0 && static_cast<size_t>(t.texture) < pages_.size()) {
                     const Page& p = page(t.texture);
-                    drawTexRect(p.tex, p.w, p.h, t.srcX + gl.x, t.srcY + gl.y, gl.w, gl.h, g.offset, 0, gl.w, gl.h,
-                                wx, wy, xs, ys, rot, c1, a);
+                    drawTexRect4(p.tex, p.w, p.h, t.srcX + gl.x, t.srcY + gl.y, gl.w, gl.h, g.offset, 0, gl.w, gl.h,
+                                 wx, wy, xs, ys, rot, cols);
                 }
             }
             lx += g.advance;
@@ -1482,11 +1603,11 @@ void Graphics::drawText(double x, double y, const std::string& s, double sep, do
 // ---------------------------------------------------------------------------------------------
 // Surfaces
 
-int Graphics::surfaceCreate(int w, int h) {
+int Graphics::surfaceCreate(int w, int h, int format) {
     // Surface 0 never exists: games keep "no surface yet" as 0 and test it with surface_exists
     // (window silhouettes), which must not find the application surface there.
     if (surfaces_.empty()) surfaces_.push_back(-1);
-    int t = r_.createTarget(w, h);
+    int t = r_.createTarget(w, h, format);
     surfaces_.push_back(t);
     return static_cast<int>(surfaces_.size() - 1);
 }
@@ -1514,8 +1635,9 @@ void Graphics::surfaceResize(int id, int w, int h) {
         return;
     }
     if (!surfaceExists(id)) return;
+    int format = r_.targetFormat(surfaces_[id]);
     r_.deleteTarget(surfaces_[id]);
-    surfaces_[id] = r_.createTarget(w, h);
+    surfaces_[id] = r_.createTarget(w, h, format);
     if (id == appSurface_) {  // surface_resize(application_surface, ...) sets the application size
         appW_ = w;
         appH_ = h;
@@ -1640,6 +1762,7 @@ int Graphics::surfaceGetTarget() const {
 // Frame
 
 void Graphics::runDrawEvent(uint32_t subtype, bool sortedByDepth) {
+    if (!drawEventsEnabled) return;
     if (rt_.dw.gen.gms2 && !rt_.layers.empty()) {
         // GMS2: layer by layer (invisible layers get no draw events), as YoYo's ExecuteDrawEvent;
         // instances that left their layer (depth set directly) are placed by depth among them.
@@ -1685,10 +1808,10 @@ void Graphics::drawTile(const Tile& t) {
         if (t.background >= 0 && static_cast<size_t>(t.background) < sprites.size() &&
             !sprites[t.background].frames.empty())
             drawTpagPart(sprites[t.background].frames[0], t.left, t.top, t.width, t.height, t.x, t.y, t.xscale,
-                         t.yscale, 0, t.blend, t.alpha);
+                         t.yscale, 0, t.blend & 0xFFFFFF, t.alpha);
         return;
     }
-    drawBackgroundPart(t.background, t.left, t.top, t.width, t.height, t.x, t.y, t.xscale, t.yscale, t.blend, t.alpha);
+    drawBackgroundPart(t.background, t.left, t.top, t.width, t.height, t.x, t.y, t.xscale, t.yscale, t.blend & 0xFFFFFF, t.alpha);
 }
 
 void Graphics::drawRoomBackgrounds(bool foreground) {
@@ -1746,19 +1869,148 @@ void Graphics::drawLayer(int32_t layerId, uint32_t subtype) {
             case ElementType::Background: drawBackgroundElement(*L, *e); break;
             case ElementType::Sprite:
                 if (e->sprite >= 0)
-                    drawSprite(e->sprite, e->index, e->x + L->x, e->y + L->y, e->xscale, e->yscale, e->angle, e->blend,
+                    drawSprite(e->sprite, e->index, e->x + L->x, e->y + L->y, e->xscale, e->yscale, e->angle, e->blend & 0xFFFFFF,
                                e->alpha);
                 break;
             case ElementType::Tilemap: drawTilemap(*L, *e); break;
             case ElementType::Sequence:
                 if (rt_.sequences) rt_.sequences->draw(*L, *e);
                 break;
+            case ElementType::ParticleSystem: drawParticleElement(*e); break;
+            case ElementType::Text: drawTextElement(*e); break;
             default: break;
         }
     }
     rt_.runLayerScript(layerId, scriptEnd, subtype);
     if (shader >= 0) shaderReset();
     endLayerFilter(filter);
+}
+
+// Puts an element's own space in front of the world matrix: its origin, scale, rotation and position.
+static void elementWorld(const LayerElement& e, double originX, double originY, const float* world, float out[16]) {
+    double r = e.angle * M_PI / 180.0, c = std::cos(r), s = std::sin(r);
+    double a = e.xscale * c, b = -e.xscale * s, c2 = e.yscale * s, d = e.yscale * c;
+    double tx = e.x - originX * a - originY * c2, ty = e.y - originX * b - originY * d;
+    const double local[4][4] = {{a, b, 0, 0}, {c2, d, 0, 0}, {0, 0, 1, 0}, {tx, ty, 0, 1}};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double v = 0;
+            for (int k = 0; k < 4; k++) v += local[i][k] * world[k * 4 + j];
+            out[i * 4 + j] = static_cast<float>(v);
+        }
+}
+
+void Graphics::drawParticleElement(const LayerElement& e) {
+    const ParticleSystem* s = rt_.particles ? rt_.particles->system(e.instance) : nullptr;
+    if (!s || !s->autoDraw || s->empty()) return;
+    if (e.x == 0 && e.y == 0 && e.xscale == 1 && e.yscale == 1 && e.angle == 0)
+        return rt_.particles->draw(e.instance, nullptr, e.blend & 0xFFFFFF, e.alpha);
+    float world[16];
+    elementWorld(e, 0, 0, r_.worldMatrix(), world);
+    rt_.particles->draw(e.instance, world, e.blend & 0xFFFFFF, e.alpha);
+}
+
+// A text element, laid out as YoYo's Split_TextBlock_IDEstyle: with wrap, words fill the frame and are
+// aligned in it; otherwise lines are aligned to the longest one.
+void Graphics::drawTextElement(const LayerElement& e) {
+    if (!e.text || e.text->text.empty()) return;
+    const TextElement& t = *e.text;
+    int oldFont = font, oldH = halign, oldV = valign;
+    font = t.font;
+    halign = valign = 0;
+    struct Line {
+        std::string text;
+        double width, y;
+        int words;
+        bool paragraphEnd;
+    };
+    std::vector<Line> lines;
+    auto width = [&](const std::string& s) {
+        double n = 0;
+        for (unsigned char c : s) n += (c & 0xC0) != 0x80;
+        return stringWidth(s) + n * t.charSpacing;
+    };
+    const double lineHeight = stringHeight("M") + t.lineSpacing;
+    double y = 0, longest = 0;
+    auto add = [&](const std::string& s, int words, bool end) {
+        lines.push_back({s, width(s), y, words, end});
+        longest = std::max(longest, lines.back().width);
+        y += lineHeight;
+    };
+    const std::string& all = t.text;
+    for (size_t at = 0; at < all.size();) {
+        size_t end = std::min(all.find_first_of("\r\n", at), all.size());
+        std::string raw = all.substr(at, end - at);
+        at = end + 1;
+        if (at < all.size() && (all[at] == '\r' || all[at] == '\n') && all[at] != all[end]) at++;
+        if (!t.wrap) {
+            add(raw, 0, raw.empty() || at >= all.size());
+        } else {
+            std::string line;
+            int words = 0;
+            for (size_t i = 0; i < raw.size();) {
+                size_t from = raw.find_first_not_of(' ', i);
+                if (from == std::string::npos) break;
+                size_t to = std::min(raw.find(' ', from), raw.size());
+                std::string word = raw.substr(from, to - from);
+                i = to;
+                if (words && width(line + " " + word) > t.frameW) {
+                    add(line, words, false);
+                    line.clear();
+                    words = 0;
+                }
+                while (t.wrapMode == 1 && !words && width(word) > t.frameW) {  // words may be split
+                    size_t n = 0, next = 0;
+                    while (next < word.size()) {
+                        next++;
+                        while (next < word.size() && (word[next] & 0xC0) == 0x80) next++;
+                        if (n && width(word.substr(0, next)) > t.frameW) break;
+                        n = next;
+                    }
+                    if (n >= word.size()) break;
+                    add(word.substr(0, n), 1, false);
+                    word.erase(0, n);
+                }
+                line += (words ? " " : "") + word;
+                words++;
+            }
+            if (words) {
+                add(line, words, true);
+            } else {
+                y += lineHeight + t.paragraphSpacing;
+                continue;
+            }
+        }
+        if (lines.back().paragraphEnd) y += t.paragraphSpacing;
+    }
+    const double height = y - t.lineSpacing - t.paragraphSpacing;
+    const double areaW = t.wrap ? t.frameW : longest, areaH = t.wrap ? t.frameH : height;
+    const double originX = t.originX + (t.origin % 3) * areaW * 0.5, originY = t.originY + (t.origin / 3) * areaH * 0.5;
+    float saved[16], world[16];
+    std::copy(r_.worldMatrix(), r_.worldMatrix() + 16, saved);
+    elementWorld(e, originX, originY, saved, world);
+    r_.setWorld(world);
+    const double top = t.valign == 1 ? (areaH - height) / 2 : t.valign == 2 ? areaH - height : 0;
+    for (const Line& l : lines) {
+        double x = t.halign == 1 ? (areaW - l.width) / 2 : t.halign == 2 ? areaW - l.width : 0, wordGap = 0;
+        if (t.halign == 3 && !l.paragraphEnd && l.words > 1) wordGap = (areaW - l.width) / (l.words - 1);  // justified
+        if (t.charSpacing == 0 && wordGap == 0) {
+            drawText(x, l.y + top, l.text, -1, -1, 1, 1, 0, e.blend, e.blend, e.blend, e.blend, e.alpha);
+            continue;
+        }
+        for (size_t i = 0; i < l.text.size();) {
+            size_t n = 1;
+            while (i + n < l.text.size() && (l.text[i + n] & 0xC0) == 0x80) n++;
+            std::string c = l.text.substr(i, n);
+            drawText(x, l.y + top, c, -1, -1, 1, 1, 0, e.blend, e.blend, e.blend, e.blend, e.alpha);
+            x += width(c) + (c == " " ? wordGap : 0);
+            i += n;
+        }
+    }
+    r_.setWorld(saved);
+    font = oldFont;
+    halign = oldH;
+    valign = oldV;
 }
 
 void Graphics::drawBackgroundElement(const Layer& L, const LayerElement& e) {
@@ -1791,13 +2043,6 @@ void Graphics::drawBackgroundElement(const Layer& L, const LayerElement& e) {
             drawSprite(e.sprite, e.index, tx + sp.originX * xs, ty + sp.originY * ys, xs, ys, 0, e.blend, e.alpha);
 }
 
-int Graphics::tilesetFrame(int tileset) const {
-    if (tileset < 0 || static_cast<size_t>(tileset) >= rt_.dw.backgrounds.size()) return 0;
-    const Background& ts = rt_.dw.backgrounds[tileset];
-    if (ts.framesPerTile <= 1 || ts.frameTime <= 0) return 0;
-    return static_cast<int>(static_cast<uint32_t>(rt_.currentTimeMs() * 1000.0 / ts.frameTime) % ts.framesPerTile);
-}
-
 // One tile (tile data: index plus mirror/flip/rotate bits) with its top-left corner at x, y.
 void Graphics::drawTileData(int tileset, uint32_t data, int frame, double x, double y, uint32_t col, double a) {
     if (tileset < 0 || static_cast<size_t>(tileset) >= rt_.dw.backgrounds.size()) return;
@@ -1824,7 +2069,7 @@ void Graphics::drawTilemapAt(const LayerElement& e, double ox, double oy) {
     if (e.tileset < 0 || static_cast<size_t>(e.tileset) >= rt_.dw.backgrounds.size()) return;
     const Background& ts = rt_.dw.backgrounds[e.tileset];
     if (!ts.tileWidth || !ts.tileHeight || !ts.columns || e.tiles.size() < static_cast<size_t>(e.tilesX) * e.tilesY) return;
-    int frame = tilesetFrame(e.tileset);
+    int frame = static_cast<int>(e.tileFrame);
     uint32_t mask = e.tileMask & rt_.tileGlobalMask;
     // Only the tiles that intersect the current view.
     int cx0 = std::max(0, static_cast<int>(std::floor((projX_ - ox) / ts.tileWidth)));
@@ -1838,6 +2083,17 @@ void Graphics::drawTilemapAt(const LayerElement& e, double ox, double oy) {
 }
 
 void Graphics::drawRoomPass() {
+    if (!drawEventsEnabled) return;
+    // The camera's begin and end scripts run around what it shows.
+    struct CameraScripts {
+        Runner& rt;
+        Value end;
+        ~CameraScripts() noexcept(false) { rt.runCameraScript(end); }
+    } scripts{rt_, {}};
+    if (rt_.activeCamera >= 0 && static_cast<size_t>(rt_.activeCamera) < rt_.cameras.size()) {
+        scripts.end = rt_.cameras[rt_.activeCamera].endScript;
+        rt_.runCameraScript(rt_.cameras[rt_.activeCamera].beginScript);
+    }
     if (rt_.bgShowColor) {
         bool ab = alphaBlend_;
         setAlphaBlend(false);
@@ -1874,8 +2130,7 @@ void Graphics::drawRoomPass() {
     if (rt_.particles)
         for (size_t s = 0; s < rt_.particles->systems.size(); s++) {
             auto& sys = rt_.particles->systems[s];
-            const Layer* L = sys.layer >= 0 ? rt_.layerById(sys.layer) : nullptr;
-            if (sys.live && sys.autoDraw && !sys.empty() && (sys.layer < 0 || (L && L->visible)))
+            if (sys.live && sys.autoDraw && !sys.empty() && sys.element < 0)  // else its layer draws it
                 items.push_back({sys.depth, 2, s, nullptr, static_cast<int>(s)});
         }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
@@ -2041,7 +2296,7 @@ void Graphics::present(int screenW, int screenH) {
         setAlphaBlend(false);
     }
     r_.flush();
-    r_.setFiltering(false);
+    r_.setFiltering(texFilter_);
     setAlphaBlend(ab);
     r_.setShader(sh);
     dropIdlePages();
