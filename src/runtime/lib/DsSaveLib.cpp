@@ -314,7 +314,25 @@ GMFN(ds_map_secure_load) {
     return refV(RefKind::DsMap, id);
 }
 
+GMFN(ds_map_secure_save_buffer) {  // (map, buffer)
+    DsMap* m = rt.ds->maps.get(I(0));
+    std::vector<uint8_t>* b = bufferBytes(I(1));
+    if (!m || !b) return Value(-1.0);
+    std::string text = mapToString(m);
+    b->assign(text.begin(), text.end());
+    return Value(0.0);
+}
+GMFN(ds_map_secure_load_buffer) {
+    std::vector<uint8_t>* b = bufferBytes(I(0));
+    if (!b) return Value(-1.0);
+    int id = rt.ds->maps.create();
+    if (mapFromString(rt.ds->maps.get(id), std::string(b->begin(), b->end()))) return refV(RefKind::DsMap, id);
+    rt.ds->maps.destroy(id);
+    return Value(-1.0);
+}
+
 void registerDsSaveBuiltins(Runner& rt) {
+    GMREG(ds_map_secure_save_buffer); GMREG(ds_map_secure_load_buffer);
     GMREG(ds_list_write); GMREG(ds_list_read); GMREG(ds_stack_write); GMREG(ds_stack_read);
     GMREG(ds_queue_write); GMREG(ds_queue_read); GMREG(ds_priority_write); GMREG(ds_priority_read);
     GMREG(ds_grid_write); GMREG(ds_grid_read); GMREG(ds_map_write); GMREG(ds_map_read);

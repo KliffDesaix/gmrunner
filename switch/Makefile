@@ -23,9 +23,11 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET      := gmrunner
 BUILD       := build/switch
-SOURCES     := src/data src/vm src/render src/runtime src/runtime/lib src/platform/sdl src/util
+SOURCES     := src/data src/vm src/render src/runtime src/runtime/lib src/platform/sdl src/util \
+               $(addprefix third_party/liquidfun/Box2D/,Collision Collision/Shapes Common Dynamics Dynamics/Contacts \
+                                                        Dynamics/Joints Particle Rope)
 DATA        :=
-INCLUDES    := src third_party
+INCLUDES    := src third_party third_party/liquidfun
 ROMFS       := $(if $(wildcard switch/romfs),switch/romfs,)
 APP_TITLE   := gmRunner
 APP_AUTHOR  := gmrunner

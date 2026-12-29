@@ -1,163 +1,194 @@
 #!/usr/bin/env python3
 # Writes the GameMaker project for gmRunner's feature tests (tests/gmtest/gmtest/): GameMaker's
-# project files are plain JSON, so the project is generated from the GML in tests/gmtest/src/.
+# project files are plain JSON, so the project is generated from the GML in tests/gmtest/src/ and
+# the sprites, objects and rooms described in assets.py.
 # Build it with GameMaker (Run in the IDE gives the reference results; tools/gmtest.sh builds
 # it with Igor and compares gmRunner's results with those).
-import os, shutil
+import hashlib, json, os, shutil, struct, sys, uuid, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 src = os.path.join(here, "src")
 out = os.path.join(here, "gmtest")
 name = "gmtest"
+sys.dont_write_bytecode = True
+sys.path.insert(0, here)
+from assets import SPRITES, TILESETS, OBJECTS, ROOMS
 
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
 
-def write(path, text):
+def write(path, data):
     full = os.path.join(out, path)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w") as f:
-        f.write(text)
+    with open(full, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
 
-parent = '{"name":"%s","path":"%s.yyp",}' % (name, name)
-resources, rooms = [], []
+parent = {"name": name, "path": name + ".yyp"}
+resources = []
 
-# Scripts: every src/scripts/*.gml becomes a script asset.
-for fn in sorted(os.listdir(os.path.join(src, "scripts"))):
-    s = fn[:-4]
-    write("scripts/%s/%s.gml" % (s, s), open(os.path.join(src, "scripts", fn)).read())
-    write("scripts/%s/%s.yy" % (s, s),
-          '{"$GMScript":"v1","%%Name":"%s","isCompatibility":false,"isDnD":false,"name":"%s","parent":%s,'
-          '"resourceType":"GMScript","resourceVersion":"2.0",}' % (s, s, parent))
-    resources.append((s, "scripts/%s/%s.yy" % (s, s)))
+def ref(kind, asset):
+    return {"name": asset, "path": "%s/%s/%s.yy" % (kind, asset, asset)} if asset else None
 
-# Objects: src/objects/<obj>/<Event>_<n>.gml (Create_0, Step_0, Draw_0, Other_4 ...).
-EVENTS = {"Create": 0, "Destroy": 1, "Alarm": 2, "Step": 3, "Draw": 8, "Other": 7, "CleanUp": 12}
-for o in sorted(os.listdir(os.path.join(src, "objects"))):
-    events = []
-    for fn in sorted(os.listdir(os.path.join(src, "objects", o))):
-        kind, num = fn[:-4].split("_")
-        write("objects/%s/%s" % (o, fn), open(os.path.join(src, "objects", o, fn)).read())
-        events.append('{"$GMEvent":"v1","%%Name":"","collisionObjectId":null,"eventNum":%s,"eventType":%d,'
-                      '"isDnD":false,"name":"","resourceType":"GMEvent","resourceVersion":"2.0",}' % (num, EVENTS[kind]))
-    write("objects/%s/%s.yy" % (o, o), """{
-  "$GMObject":"",
-  "%%Name":"%s",
-  "eventList":[
-    %s
-  ],
-  "managed":true,
-  "name":"%s",
-  "overriddenProperties":[],
-  "parent":%s,
-  "parentObjectId":null,
-  "persistent":false,
-  "physicsAngularDamping":0.1,
-  "physicsDensity":0.5,
-  "physicsFriction":0.2,
-  "physicsGroup":1,
-  "physicsKinematic":false,
-  "physicsLinearDamping":0.1,
-  "physicsObject":false,
-  "physicsRestitution":0.1,
-  "physicsSensor":false,
-  "physicsShape":1,
-  "physicsShapePoints":[],
-  "physicsStartAwake":true,
-  "properties":[],
-  "resourceType":"GMObject",
-  "resourceVersion":"2.0",
-  "solid":false,
-  "spriteId":null,
-  "spriteMaskId":null,
-  "visible":true,
-}""" % (o, ",\n    ".join(events), o, parent))
-    resources.append((o, "objects/%s/%s.yy" % (o, o)))
+# One of GameMaker's JSON objects: its type comes first, then its name.
+def obj(type, name, version="", /, **fields):
+    return {"$" + type: version, "%Name": name, **fields, "name": name, "resourceType": type, "resourceVersion": "2.0"}
 
-# Rooms: src/rooms.txt, one room per line: name objects...
-for line in open(os.path.join(src, "rooms.txt")):
-    parts = line.split()
-    if not parts or parts[0].startswith("#"):
-        continue
-    r, objs = parts[0], parts[1:]
-    insts, order = [], []
-    for i, o in enumerate(objs):
-        iname = "inst_%s_%d" % (r, i)
-        insts.append('{"$GMRInstance":"v4","%%Name":"%s","colour":4294967295,"frozen":false,"hasCreationCode":false,'
-                     '"ignore":false,"imageIndex":0,"imageSpeed":1.0,"inheritCode":false,"inheritedItemId":null,'
-                     '"inheritItemSettings":false,"isDnd":false,"name":"%s","objectId":{"name":"%s","path":"objects/%s/%s.yy",},'
-                     '"properties":[],"resourceType":"GMRInstance","resourceVersion":"2.0","rotation":0.0,"scaleX":1.0,'
-                     '"scaleY":1.0,"x":0.0,"y":0.0,}' % (iname, iname, o, o, o))
-        order.append('{"name":"%s","path":"rooms/%s/%s.yy",}' % (iname, r, r))
-    view = ('{"hborder":32,"hport":540,"hspeed":-1,"hview":540,"inherit":false,"objectId":null,"vborder":32,"visible":false,'
-            '"vspeed":-1,"wport":960,"wview":960,"xport":0,"xview":0,"yport":0,"yview":0,}')
-    write("rooms/%s/%s.yy" % (r, r), """{
-  "$GMRoom":"v1",
-  "%%Name":"%s",
-  "creationCodeFile":"",
-  "inheritCode":false,
-  "inheritCreationOrder":false,
-  "inheritLayers":false,
-  "instanceCreationOrder":[%s],
-  "isDnd":false,
-  "layers":[
-    {"$GMRInstanceLayer":"","%%Name":"Instances","depth":0,"effectEnabled":true,"effectType":null,"gridX":32,"gridY":32,"hierarchyFrozen":false,"inheritLayerDepth":false,"inheritLayerSettings":false,"inheritSubLayers":true,"inheritVisibility":true,"instances":[%s],"layers":[],"name":"Instances","properties":[],"resourceType":"GMRInstanceLayer","resourceVersion":"2.0","userdefinedDepth":false,"visible":true,},
-    {"$GMRBackgroundLayer":"","%%Name":"Background","animationFPS":15.0,"animationSpeedType":0,"colour":4281545523,"depth":100,"effectEnabled":true,"effectType":null,"gridX":32,"gridY":32,"hierarchyFrozen":false,"hspeed":0.0,"htiled":false,"inheritLayerDepth":false,"inheritLayerSettings":false,"inheritSubLayers":true,"inheritVisibility":true,"layers":[],"name":"Background","properties":[],"resourceType":"GMRBackgroundLayer","resourceVersion":"2.0","spriteId":null,"stretch":false,"userdefinedAnimFPS":false,"userdefinedDepth":false,"visible":true,"vspeed":0.0,"vtiled":false,"x":0,"y":0,},
-  ],
-  "name":"%s",
-  "parent":%s,
-  "parentRoom":null,
-  "physicsSettings":{"inheritPhysicsSettings":false,"PhysicsWorld":false,"PhysicsWorldGravityX":0.0,"PhysicsWorldGravityY":10.0,"PhysicsWorldPixToMetres":0.1,},
-  "resourceType":"GMRoom",
-  "resourceVersion":"2.0",
-  "roomSettings":{"Height":540,"inheritRoomSettings":false,"persistent":false,"Width":960,},
-  "sequenceId":null,
-  "views":[%s],
-  "viewSettings":{"clearDisplayBuffer":true,"clearViewBackground":false,"enableViews":false,"inheritViewSettings":false,},
-  "volume":1.0,
-}""" % (r, ",".join(order), ",".join(insts), r, parent, ",".join([view] * 8)))
-    resources.append((r, "rooms/%s/%s.yy" % (r, r)))
-    rooms.append(r)
+def resource(kind, data):
+    n = data["name"]
+    write("%s/%s/%s.yy" % (kind, n, n), json.dumps(data, indent=2))
+    resources.append({"id": ref(kind, n)})
+
+# An id that stays the same from one run to the next.
+def ident(*what):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "/".join(map(str, what))))
+
+def png(w, h, pixel):
+    rows = b"".join(b"\0" + b"".join(bytes(pixel(x, y)) for x in range(w)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+# Scripts: every src/scripts/*.gml becomes a script asset. One more tells which tests these are.
+scripts = {fn[:-4]: open(os.path.join(src, "scripts", fn)).read() for fn in sorted(os.listdir(os.path.join(src, "scripts")))}
+digest = hashlib.sha1()
+for folder, _, files in sorted(os.walk(src)):
+    for fn in sorted(files):
+        digest.update(open(os.path.join(folder, fn), "rb").read())
+scripts["gmt_sources"] = '#macro GMT_SOURCES "%s"\n' % digest.hexdigest()
+for s, code in scripts.items():
+    write("scripts/%s/%s.gml" % (s, s), code)
+    resource("scripts", obj("GMScript", s, "v1", isCompatibility=False, isDnD=False, parent=parent))
+
+group = {"name": "Default", "path": "texturegroups/Default"}
+for s, d in SPRITES.items():
+    w, h, frames = d["w"], d["h"], d.get("frames", 1)
+    layer, ids = ident(s, "layer"), [ident(s, "frame", f) for f in range(frames)]
+    keys = []
+    for f, i in enumerate(ids):
+        image = png(w, h, lambda x, y: d["draw"](x, y, f))
+        write("sprites/%s/%s.png" % (s, i), image)
+        write("sprites/%s/layers/%s/%s.png" % (s, i, layer), image)
+        keys.append({"$Keyframe<SpriteFrameKeyframe>": "", "Channels": {"0": {
+            "$SpriteFrameKeyframe": "", "Id": {"name": i, "path": "sprites/%s/%s.yy" % (s, s)},
+            "resourceType": "SpriteFrameKeyframe", "resourceVersion": "2.0"}},
+            "Disabled": False, "id": ident(s, "key", f), "IsCreationKey": False, "Key": float(f), "Length": 1.0,
+            "resourceType": "Keyframe<SpriteFrameKeyframe>", "resourceVersion": "2.0", "Stretch": False})
+    solid = [(x, y) for f in range(frames) for y in range(h) for x in range(w) if d["draw"](x, y, f)[3] > 0]
+    nine = None
+    if "nine" in d:
+        left, top, right, bottom = d["nine"]
+        nine = {"$GMNineSliceData": "", "bottom": bottom, "enabled": True, "guideColour": [4294902015] * 4,
+                "highlightColour": 1728023040, "highlightStyle": 0, "left": left, "resourceType": "GMNineSliceData",
+                "resourceVersion": "2.0", "right": right, "tileMode": [0] * 5, "top": top}
+    store = lambda t: {"$KeyframeStore<%s>" % t: "", "Keyframes": [], "resourceType": "KeyframeStore<%s>" % t, "resourceVersion": "2.0"}
+    track = {"$GMSpriteFramesTrack": "", "builtinName": 0, "events": [], "inheritsTrackColour": True, "interpolation": 1,
+             "isCreationTrack": False, "keyframes": dict(store("SpriteFrameKeyframe"), Keyframes=keys), "modifiers": [],
+             "name": "frames", "resourceType": "GMSpriteFramesTrack", "resourceVersion": "2.0", "spriteId": None,
+             "trackColour": 0, "tracks": [], "traits": 0}
+    xo, yo = d.get("origin", (0, 0))
+    sequence = obj("GMSequence", s, "v1", autoRecord=True, backdropHeight=768, backdropImageOpacity=0.5, backdropImagePath="",
+                   backdropWidth=1366, backdropXOffset=0.0, backdropYOffset=0.0, events=store("MessageEventKeyframe"),
+                   eventStubScript=None, eventToFunction={}, length=float(frames), lockOrigin=False,
+                   moments=store("MomentsEventKeyframe"), playback=1, playbackSpeed=30.0, playbackSpeedType=0,
+                   showBackdrop=True, showBackdropImage=False, timeUnits=1, tracks=[track], visibleRange=None, volume=1.0,
+                   xorigin=xo, yorigin=yo)
+    resource("sprites", obj("GMSprite", s, "v2", bboxMode=0, bbox_left=min(x for x, y in solid), bbox_right=max(x for x, y in solid),
+             bbox_top=min(y for x, y in solid), bbox_bottom=max(y for x, y in solid), collisionKind=d.get("kind", 1),
+             collisionTolerance=0, DynamicTexturePage=False, edgeFiltering=False, For3D=False,
+             frames=[obj("GMSpriteFrame", i, "v1") for i in ids], gridX=0, gridY=0, height=h, HTile=False,
+             layers=[obj("GMImageLayer", layer, blendMode=0, displayName="default", isLocked=False, opacity=100.0, visible=True)],
+             nineSlice=nine, origin=9, parent=parent, preMultiplyAlpha=False, sequence=sequence, swatchColours=None,
+             swfPrecision=2.525, textureGroupId=group, type=0, VTile=False, width=w))
+
+for t, s in TILESETS.items():
+    d = SPRITES[s]
+    cols, count = d["w"] // 16, d["w"] // 16 * (d["h"] // 16)
+    # The picture GameMaker draws tiles from: each with a border of 2 pixels of its own edge.
+    clamp = lambda v: max(0, min(15, v))
+    def bordered(x, y):
+        return d["draw"](x // 20 * 16 + clamp(x % 20 - 2), y // 20 * 16 + clamp(y % 20 - 2), 0)
+    write("tilesets/%s/output_tileset.png" % t, png(cols * 20, d["h"] // 16 * 20, bordered))
+    resource("tilesets", obj("GMTileSet", t, autoTileSets=[], macroPageTiles={"SerialiseHeight": 0, "SerialiseWidth": 0, "TileSerialiseData": []},
+             out_columns=cols, out_tilehborder=2, out_tilevborder=2, parent=parent, spriteId=ref("sprites", s), spriteNoExport=False,
+             textureGroupId=group, tile_count=count, tileAnimationFrames=[],
+             tileAnimation={"FrameData": list(range(count)), "SerialiseFrameCount": 1}, tileAnimationSpeed=15.0, tileHeight=16, tilehsep=0, tilevsep=0, tileWidth=16, tilexoff=0, tileyoff=0))
+
+# Objects: src/objects/<obj>/<Event>_<n>.gml (Create_0, Step_0, Draw_0, Other_4 ..., Collision_<obj>)
+# with the settings of assets.py, which also has the objects without code.
+EVENTS = {"Create": 0, "Destroy": 1, "Alarm": 2, "Step": 3, "Collision": 4, "Other": 7, "Draw": 8, "CleanUp": 12}
+folders = os.path.join(src, "objects")
+for o in sorted(set(os.listdir(folders)) | set(OBJECTS)):
+    d, events = OBJECTS.get(o, {}), []
+    for fn in sorted(os.listdir(os.path.join(folders, o))) if os.path.isdir(os.path.join(folders, o)) else []:
+        kind, what = fn[:-4].split("_", 1)
+        write("objects/%s/%s" % (o, fn), open(os.path.join(folders, o, fn)).read())
+        hits = kind == "Collision"
+        events.append(obj("GMEvent", "", "v1", collisionObjectId=ref("objects", what) if hits else None,
+                          eventNum=0 if hits else int(what), eventType=EVENTS[kind], isDnD=False))
+    p = d.get("physics", {})
+    resource("objects", obj("GMObject", o, eventList=events, managed=True, overriddenProperties=[], parent=parent,
+             parentObjectId=ref("objects", d.get("parent")), persistent=d.get("persistent", False), physicsAngularDamping=0.1,
+             physicsDensity=p.get("density", 0.5), physicsFriction=p.get("friction", 0.2), physicsGroup=0,
+             physicsKinematic=p.get("kinematic", False), physicsLinearDamping=0.1, physicsObject=bool(p),
+             physicsRestitution=p.get("restitution", 0.1), physicsSensor=p.get("sensor", False), physicsShape=p.get("shape", 1),
+             physicsShapePoints=[{"x": float(x), "y": float(y)} for x, y in p.get("points", [])], physicsStartAwake=True,
+             properties=[], solid=d.get("solid", False), spriteId=ref("sprites", d.get("sprite")), spriteMaskId=None, visible=True))
+
+# A tile: its index and "m" mirrored, "f" flipped, "r" rotated.
+def tile(text):
+    n = int(text.rstrip("mfr"))
+    return n | ("m" in text) << 28 | ("f" in text) << 29 | ("r" in text) << 30
+
+for r, d in ROOMS.items():
+    def layer(type, name, depth, /, **fields):
+        return obj(type, name, depth=depth, effectEnabled=True, effectType=None, gridX=32, gridY=32, hierarchyFrozen=False,
+                   inheritLayerDepth=False, inheritLayerSettings=False, inheritSubLayers=True, inheritVisibility=True,
+                   layers=[], properties=[], userdefinedDepth=False, visible=True, **fields)
+    item = dict(colour=4294967295, frozen=False, ignore=False, inheritedItemId=None, inheritItemSettings=False,
+                rotation=0.0, scaleX=1.0, scaleY=1.0)
+    insts = []
+    for i, (o, x, y, *more) in enumerate(d["instances"]):
+        insts.append(obj("GMRInstance", "inst_%s_%d" % (r, i), "v4", **dict(item, **(more[0] if more else {})), hasCreationCode=False,
+                         imageIndex=0, imageSpeed=1.0, inheritCode=False, isDnd=False, objectId=ref("objects", o), properties=[],
+                         x=float(x), y=float(y)))
+    layers = [layer("GMRInstanceLayer", "Instances", 0, instances=insts)]
+    if "assets" in d:
+        layers.append(layer("GMRAssetLayer", "Assets", 100, assets=[
+            obj("GMRSpriteGraphic", "graphic_%d" % i, "v1", animationSpeed=1.0, headPosition=0.0, spriteId=ref("sprites", s),
+                x=float(x), y=float(y), **dict(item, **more)) for i, (s, x, y, more) in enumerate(d["assets"])]))
+    if "tiles" in d:
+        rows = [[tile(t) for t in row.split()] for row in d["tiles"][1]]
+        w, h = 60, 34
+        cells = [rows[y][x] if y < len(rows) and x < len(rows[y]) else 0 for y in range(h) for x in range(w)]
+        layers.append(layer("GMRTileLayer", "Tiles", 200, tiles={"SerialiseHeight": h, "SerialiseWidth": w, "TileCompressedData": [len(cells)] + cells,
+                            "TileDataFormat": 1}, tilesetId=ref("tilesets", d["tiles"][0]), x=0, y=0))
+    layers.append(layer("GMRBackgroundLayer", "Background", 300, animationFPS=15.0, animationSpeedType=0, colour=4281545523,
+                        hspeed=0.0, htiled=False, spriteId=None, stretch=False, userdefinedAnimFPS=False, vspeed=0.0, vtiled=False, x=0, y=0))
+    view = dict(hborder=32, hport=540, hspeed=-1, hview=540, inherit=False, objectId=None, vborder=32, visible=False,
+                vspeed=-1, wport=960, wview=960, xport=0, xview=0, yport=0, yview=0)
+    gx, gy, metres = d.get("physics", (0.0, 10.0, 0.1))
+    resource("rooms", obj("GMRoom", r, "v1", creationCodeFile="", inheritCode=False, inheritCreationOrder=False, inheritLayers=False,
+             instanceCreationOrder=[{"name": i["name"], "path": "rooms/%s/%s.yy" % (r, r)} for i in insts], isDnd=False, layers=layers,
+             parent=parent, parentRoom=None,
+             physicsSettings=dict(inheritPhysicsSettings=False, PhysicsWorld="physics" in d, PhysicsWorldGravityX=gx,
+                                  PhysicsWorldGravityY=gy, PhysicsWorldPixToMetres=metres),
+             roomSettings=dict(Height=540, inheritRoomSettings=False, persistent=False, Width=960), sequenceId=None,
+             views=[view] * 8, viewSettings=dict(clearDisplayBuffer=True, clearViewBackground=False, enableViews=False, inheritViewSettings=False),
+             volume=1.0))
 
 # Included files: src/datafiles/* go to the game's working directory.
 included = []
 dsrc = os.path.join(src, "datafiles")
-if os.path.isdir(dsrc):
-    for fn in sorted(os.listdir(dsrc)):
-        os.makedirs(os.path.join(out, "datafiles"), exist_ok=True)
-        shutil.copy(os.path.join(dsrc, fn), os.path.join(out, "datafiles", fn))
-        included.append('{"$GMIncludedFile":"","%%Name":"%s","CopyToMask":-1,"filePath":"datafiles","name":"%s",'
-                        '"resourceType":"GMIncludedFile","resourceVersion":"2.0",}' % (fn, fn))
+for fn in sorted(os.listdir(dsrc)) if os.path.isdir(dsrc) else []:
+    os.makedirs(os.path.join(out, "datafiles"), exist_ok=True)
+    shutil.copy(os.path.join(dsrc, fn), os.path.join(out, "datafiles", fn))
+    included.append(obj("GMIncludedFile", fn, CopyToMask=-1, filePath="datafiles"))
 
-res = "\n".join('    {"id":{"name":"%s","path":"%s",},},' % r for r in resources)
-order = "\n".join('    {"roomId":{"name":"%s","path":"rooms/%s/%s.yy",},},' % (r, r, r) for r in rooms)
-write(name + ".yyp", """{
-  "$GMProject":"",
-  "%%Name":"%s",
-  "AudioGroups":[
-    {"$GMAudioGroup":"","%%Name":"audiogroup_default","name":"audiogroup_default","resourceType":"GMAudioGroup","resourceVersion":"2.0","targets":-1,},
-  ],
-  "configs":{"children":[],"name":"Default",},
-  "defaultScriptType":0,
-  "Folders":[],
-  "IncludedFiles":[
-%s
-  ],
-  "isEcma":false,
-  "LibraryEmitters":[],
-  "MetaData":{"IDEVersion":"2023.200.0.299",},
-  "name":"%s",
-  "resources":[
-%s
-  ],
-  "resourceType":"GMProject",
-  "resourceVersion":"2.0",
-  "RoomOrderNodes":[
-%s
-  ],
-  "templateType":null,
-  "TextureGroups":[
-    {"$GMTextureGroup":"","%%Name":"Default","autocrop":true,"border":2,"compressFormat":"bz2","customOptions":"","directory":"","groupParent":null,"isScaled":true,"loadType":"default","mipsToGenerate":0,"name":"Default","resourceType":"GMTextureGroup","resourceVersion":"2.0","targets":-1,},
-  ],
-}""" % (name, "\n".join("    " + i for i in included), name, res, order))
+write(name + ".yyp", json.dumps(obj("GMProject", name,
+    AudioGroups=[obj("GMAudioGroup", "audiogroup_default", targets=-1)], configs={"children": [], "name": "Default"},
+    defaultScriptType=0, Folders=[], IncludedFiles=included, isEcma=False, LibraryEmitters=[],
+    MetaData={"IDEVersion": "2023.200.0.299"}, resources=resources, RoomOrderNodes=[{"roomId": ref("rooms", r)} for r in ROOMS],
+    templateType=None,
+    TextureGroups=[obj("GMTextureGroup", "Default", autocrop=True, border=2, compressFormat="bz2", customOptions="", directory="",
+                       groupParent=None, isScaled=True, loadType="default", mipsToGenerate=0, targets=-1)]), indent=2))
 print("wrote", out)

@@ -56,6 +56,7 @@ struct Camera {
     // (YoYo's runner rebuilds the 2D view then).
     bool customView = false, customProj = false;
     double viewMat[16] = {}, projMat[16] = {};
+    Value beginScript, endScript, updateScript;  // camera_set_*_script
 };
 
 struct View {
@@ -97,12 +98,26 @@ struct Tile {
 // A GMS2 room layer at runtime.
 // GMS2 layer elements (GameMaker's layerelementtype_* values).
 enum class ElementType : int32_t {
-    None = 0, Background = 1, Instance = 2, Sprite = 4, Tilemap = 5, ParticleSystem = 6, Tile = 7, Sequence = 8
+    None = 0, Background = 1, Instance = 2, Sprite = 4, Tilemap = 5, ParticleSystem = 6, Tile = 7, Sequence = 8, Text = 9
+};
+
+// The text of a text element (layer_text_*).
+struct TextElement {
+    std::string text;
+    int32_t font = -1;
+    int32_t halign = 0, valign = 0;
+    double originX = 0, originY = 0;
+    int32_t origin = 0;  // textalign-like anchor, 0 (top left) to 8 (bottom right)
+    double charSpacing = 0, lineSpacing = 0, paragraphSpacing = 0, frameW = -1, frameH = -1;
+    bool wrap = false;
+    int32_t wrapMode = 0;
 };
 
 struct LayerElement {
     int32_t id = 0, layer = -1;
     ElementType type = ElementType::None;
+    std::string name;  // from the room editor
+    std::shared_ptr<TextElement> text;
     // background and sprite elements
     int32_t sprite = -1;
     double index = 0, speed = 1;  // image index and image speed (multiplies the playback speed)
@@ -112,16 +127,19 @@ struct LayerElement {
     // background
     bool visible = true, foreground = false, htiled = false, vtiled = false, stretch = false;
     double bgPlayback = 0;       // the background's own playback speed
+    bool bgFromRoom = false;     // from the room editor, its speed not changed since
     uint32_t bgPlaybackType = 0; // 0 = frames per second, 1 = per game frame
     // sprite and tile map position
     double x = 0, y = 0;
-    // instance
+    // instance; or the particle system of a particle system element
     int32_t instance = -1;
     // tile map
     int32_t tileset = -1;
+    int32_t colMask = -1;  // layer_tilemap_set_colmask: the sprite whose mask shapes the tiles
     uint32_t tilesX = 0, tilesY = 0;
     std::vector<uint32_t> tiles;
-    uint32_t tileMask = 0xFFFFFFFF;  // tilemap_set_mask: ANDed with the tile data when drawn
+    double tileFrame = 0;  // animation frame of its tile set (Runner::updateLayers)
+    uint32_t tileMask = 0x7FFFFFFF;  // tilemap_set_mask: ANDed with the tile data when drawn
 };
 
 struct Layer {
@@ -177,6 +195,7 @@ public:
     std::unique_ptr<SkeletonStore, void (*)(SkeletonStore*)> skeletons{nullptr, destroySkeletonStore};
     std::unique_ptr<SequenceStore> sequences;
     std::unique_ptr<TimeSourceStore> timeSources;
+    std::shared_ptr<class PhysicsWorld> physics;  // of the room, when it has one
     std::string gameDir, saveDir;
     GMRandom rng;
 
@@ -242,8 +261,11 @@ public:
     // contents of their async_load ds_map and dispatched after Begin Step.
     void queueAsync(uint32_t subtype, std::vector<std::pair<std::string, Value>> fields);
     void processAsync();
+    std::function<void()> networkUpdate;   // NetworkLib: what has arrived since the last step
+    std::vector<int32_t> temporaryBuffers;  // of the queued events; freed after them
     int32_t asyncLoad = -1;   // the async_load map during an async event
     int32_t eventData = -1;   // event_data: the map during a broadcast message
+    Value unhandledHandler;  // exception_unhandled_handler
     // Command line (parameter_string(0) is the program) and game_change(directory, parameters):
     // the platform layer then loads the other game in the same window.
     std::vector<std::string> parameters;
@@ -290,6 +312,7 @@ public:
     Layer* layerFromValue(const Value& v);  // layer id or name
     // Runs a layer's begin/end script (as YoYo's ExecuteLayerScript) with event_type set to the draw pass.
     void runLayerScript(int32_t layerId, const Value& fn, uint32_t drawSubtype);
+    void runCameraScript(const Value& fn);
     Instance layerScriptSelf;  // `self` for layer scripts
     struct AsyncEvent {
         uint32_t subtype;
@@ -302,6 +325,8 @@ public:
     int32_t addLayerElement(Layer& L, LayerElement e);
     void removeLayerElement(int32_t id, bool destroyInstances);
     void addInstanceToLayer(Instance* inst, Layer& L);
+    void putParticlesOnLayer(int system, Layer& L);
+    void takeParticlesOffLayer(int system);
     void removeInstanceFromLayer(Instance* inst);
     Layer& createLayer(double depth, const std::string& name, bool dynamic);
     void destroyLayer(int32_t id);
@@ -312,7 +337,7 @@ public:
     const Path* pathAt(int32_t index) const;
     uint64_t pathVersion = 0;  // bumped when a runtime path changes
     int32_t nextTileId = 10000000;
-    uint32_t tileGlobalMask = 0xFFFFFFFF;  // tilemap_set_global_mask
+    uint32_t tileGlobalMask = 0x7FFFFFFF;  // tilemap_set_global_mask
     std::function<void()> videoUpdate;  // VideoLib: advance the playing video once per step
     bool audioOutput = false;  // the host plays (or records) the mix; otherwise step() advances it silently
     double silentMixCarry = 0;
@@ -330,6 +355,7 @@ public:
         std::vector<int32_t> roomCameras;
         std::array<View, 8> views;
         std::array<RoomBackgroundState, 8> backgrounds;
+        std::shared_ptr<PhysicsWorld> physics;
     };
     std::unordered_map<int32_t, SavedRoom> savedRooms;
 
@@ -344,6 +370,8 @@ public:
     int32_t roomPrevious(int32_t r) const;
 
     // ---- motion / geometry helpers
+    // As bbox_left ... bbox_bottom: fractional, or whole pixels with the right and bottom edge
+    // inside the box (see Collision.cpp).
     struct BBox {
         double left, top, right, bottom;
         bool valid;
@@ -352,12 +380,18 @@ public:
     // inst's bounding box at (x, y) over any set tile of a tilemap element (YoYo's
     // Tilemap_InstancePlace without per-pixel tile masks).
     bool tilemapPlace(const Instance* inst, double x, double y, int32_t element);
-    BBox bboxAt(const Instance* inst, double x, double y) const;
+    // The same for a point, a rectangle, a line and an ellipse in the room.
+    bool tilemapPoint(int32_t element, double x, double y, bool precise);
+    bool tilemapRect(int32_t element, double x1, double y1, double x2, double y2, bool precise);
+    bool tilemapLine(int32_t element, double x1, double y1, double x2, double y2, bool precise);
+    bool tilemapEllipse(int32_t element, double x1, double y1, double x2, double y2, bool precise);
+    // exact: fractional edges even in games that collide with rounded boxes.
+    BBox bboxAt(const Instance* inst, double x, double y, bool exact = false) const;
     bool instancesCollide(const Instance* a, double ax, double ay, const Instance* b) const;
     bool pointInInstance(const Instance* inst, double px, double py, bool precise) const;
     bool rectInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const;
     bool lineInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const;
-    bool circleInInstance(const Instance* inst, double cx, double cy, double rx, double ry, bool precise) const;
+    bool ellipseInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const;
     int32_t maskSprite(const Instance* inst) const;
     int imageNumber(const Instance* inst) const;
 
@@ -389,6 +423,7 @@ public:
     std::string displayName;
 
 private:
+    friend class PhysicsWorld;
     void buildEventTables();
     void prefetchRoomTextures();
     void loadRoom(int32_t r, bool first);

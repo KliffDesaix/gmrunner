@@ -32,6 +32,9 @@ void registerJsonBuiltins(Runner& rt);
 void registerBufferBuiltins(Runner& rt);
 void registerLayerBuiltins(Runner& rt);
 void registerMiscBuiltins(Runner& rt);
+void registerSettingsBuiltins(Runner& rt);
+void registerNetworkBuiltins(Runner& rt);
+void registerPhysicsBuiltins(Runner& rt);
 void registerArrayBuiltins(Runner& rt);
 void registerTimeBuiltins(Runner& rt);
 void registerVertexBuiltins(Runner& rt);
@@ -64,6 +67,7 @@ inline double texArg(const Value& v) {
 // BufferLib, for vertex buffers: a buffer's bytes (nullptr if it doesn't exist) and a new buffer.
 std::vector<uint8_t>* bufferBytes(int id);
 int bufferCreateWith(std::vector<uint8_t> data, int type, int align);
+void bufferDelete(int id);
 // JsonLib: JSON text as GML values (structs and arrays), as json_parse.
 Value jsonToValue(Runner& rt, const std::string& text, bool& ok);
 // LayerLib: an fx struct's filter name and whether it affects only its own layer.
@@ -115,6 +119,26 @@ inline uint32_t argC(Value* args, int argc, int i, uint32_t def = 0xFFFFFF) {
 // A yes or no. Many functions return 1 or 0 in every version (boolV); others a boolean once
 // GameMaker had them, from 2.3 on (yesNo). tests/gmtest shows which.
 inline Value boolV(bool b) { return Value(b ? 1.0 : 0.0); }
+// The asset_* number of a reference's kind (references came with GameMaker 2024, after the numbers
+// had changed); -1 when it isn't an asset.
+inline int refAssetType(RefKind kind) {
+    switch (kind) {
+        case RefKind::Object: return 0;
+        case RefKind::Sprite: return 1;
+        case RefKind::Sound: return 2;
+        case RefKind::Room: return 3;
+        case RefKind::Path: return 4;
+        case RefKind::Script: return 5;
+        case RefKind::Font: return 6;
+        case RefKind::Timeline: return 7;
+        case RefKind::Shader: return 8;
+        case RefKind::Sequence: return 9;
+        case RefKind::AnimCurve: return 10;
+        case RefKind::ParticleSystem: return 11;
+        case RefKind::Tileset: return 13;
+        default: return -1;
+    }
+}
 inline Value yesNo(bool b) { return gRealBools ? Value::boolean(b) : boolV(b); }
 
 // GameMaker's order of two values (< 0, 0, > 0), for sorting and searching. Numbers in strings

@@ -93,7 +93,7 @@ fresh `--save-dir`) for VM errors on the normal game paths.
   Buses carry a gain; their effects are recorded but not processed.
 - Async events (HTTP 62, dialogs 63, save/load 72) are queued with their `async_load` map and
   dispatched after Begin Step. Async buffer saves/loads complete at once; HTTP requests fail as
-  if offline (no network access); dialogs return their default.
+  if offline; dialogs return their default.
 - Animation curves (ACRV) are GML structs evaluated like YoYo's runner (linear, centripetal
   Catmull-Rom or bezier samples); asset tags come from TAGS ((type << 24) | index keys).
 - Layer effects: the `fx_*` / `layer_*_fx` API keeps filter parameters (room layers' effects are

@@ -46,6 +46,11 @@ struct DsMap {
     std::unordered_map<ValueKey, Value, ValueKeyHash> values;
     std::vector<ValueKey> order;  // insertion order for ds_map_find_first/next
     std::unordered_map<ValueKey, uint8_t, ValueKeyHash> marks;
+    void set(const Value& k, const Value& v) {
+        ValueKey key = ValueKey::of(k);
+        if (!values.count(key)) order.push_back(key);
+        values[key] = v;
+    }
 };
 
 struct DsGrid {
@@ -168,6 +173,7 @@ struct Particle {
 };
 
 struct ParticleEmitter {
+    std::string name;
     bool created = true, zombie = false, enabled = true;
     bool burstMode = false;
     double number = 0;  // per step when streaming; negative = one particle with chance 1/-number
@@ -182,12 +188,14 @@ struct ParticleEmitter {
 
 struct ParticleSystem {
     bool live = true;
+    int asset = -1;  // the particle system asset it was made from
     double depth = 0, x = 0, y = 0;
     // Systems from assets: drawn relative to their origin, turned and scaled (room editor elements).
     double originX = 0, originY = 0, angle = 0, xscale = 1, yscale = 1;
-    int32_t layer = -1;       // drawn only while this layer is visible
+    int32_t layer = -1, element = -1;  // the layer it's on, as an element of it; otherwise drawn at `depth`
     bool persistent = true;   // false: destroyed when the room ends (room editor elements)
     bool autoUpdate = true, autoDraw = true, oldToNew = true;
+    bool globalSpace = false;  // particles stay where they were emitted when the system moves
     uint32_t color = 0xFFFFFF;
     double alpha = 1;
     std::vector<ParticleEmitter> emitters;
@@ -225,6 +233,8 @@ struct ParticleStore {
     void burst(int sys, int em, int type, double number);
     // A new system from a particle system asset (PSYS); -1 if there is no such asset.
     int instantiate(int asset);
+    void describe(int asset, ParticleSystem& s) const;  // its settings and emitters, nothing emitted yet
+    std::vector<ParticleEmitter> addedEmitters;         // of assets made by particle_add
     void destroy(int sys) {
         if (ParticleSystem* s = system(sys)) *s = ParticleSystem(), s->live = false;
     }
@@ -243,12 +253,16 @@ struct ParticleStore {
     void roomEnd() {
         for (auto& s : systems)
             if (s.live && !s.persistent) s = ParticleSystem(), s.live = false;
+            else s.layer = s.element = -1;  // the next room draws it at its depth
         clearAll();
     }
 
 private:
+    // A new particle's place (and direction) in the system, or in the room in global space.
+    void place(const ParticleSystem& s, double& x, double& y, double& turn) const;
     std::vector<Particle>& listFor(ParticleSystem& s, int em);
-    void emit(int sys, int em, double x, double y, int type, int number, bool colored = false, uint32_t color = 0);
+    void emit(int sys, int em, double x, double y, int type, int number, bool colored = false, uint32_t color = 0,
+              double turn = 0);
     void burstRegion(int sys, int em, double x, double y, double w, double h, int shape, int distr, int type,
                      double number);
     void handle(int sys, int em);

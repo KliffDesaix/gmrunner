@@ -1,0 +1,19 @@
+// A server and its clients in the same game, talking over the loopback interface. What each
+// socket sees is kept by socket: the order between them is up to the system.
+steps = 0; stage = 0; waited = 0;
+seen = { server: [], client: [], raw_server: [], raw_client: [], udp: [], refused: [] };
+sock = {};
+text = function(_buffer, _size) {
+    var _s = "";
+    for (var _i = 0; _i < min(_size, 20); _i++) _s += string(buffer_peek(_buffer, _i, buffer_u8)) + " ";
+    return _s;
+};
+packet = function(_text) { var _b = buffer_create(1, buffer_grow, 1); buffer_write(_b, buffer_string, _text); return _b; };
+gmt_check("net.constants", function() { return [network_socket_tcp, network_socket_udp, network_type_connect, network_type_disconnect, network_type_data, network_type_non_blocking_connect, network_config_connect_timeout, network_config_use_non_blocking_socket]; });
+gmt_check("net.resolve", function() { return [network_resolve("localhost"), network_resolve("127.0.0.1")]; });
+gmt_check("net.setup", function() {
+    sock.server = network_create_server(network_socket_tcp, 26510, 2); sock.raw_server = network_create_server_raw(network_socket_tcp, 26511, 4); sock.udp = network_create_server(network_socket_udp, 26512, 4);
+    sock.client = network_create_socket(network_socket_tcp); sock.raw_client = network_create_socket(network_socket_tcp); sock.udp_client = network_create_socket(network_socket_udp); sock.refused = network_create_socket(network_socket_tcp);
+    return [sock.server >= 0, sock.raw_server >= 0, sock.udp >= 0, sock.client >= 0, network_create_server(network_socket_tcp, 26510, 2)];
+});
+gmt_check("net.connect", function() { return [network_connect(sock.client, "127.0.0.1", 26510) >= 0, network_connect_raw(sock.raw_client, "127.0.0.1", 26511) >= 0, network_connect(sock.refused, "127.0.0.1", 26519)]; });

@@ -42,6 +42,7 @@ private val components = listOf(
     Component("SDL2", "zlib License", "SDL2.txt"),
     Component("GameMaker HTML5 runner (YoYo Games)", "Apache License 2.0", "gamemaker-html5.txt"),
     Component("stb_image, stb_truetype, stb_vorbis", "MIT License or public domain", "stb.txt"),
+    Component("LiquidFun (Box2D)", "zlib License", "liquidfun.txt"),
     Component("Liberation Fonts", "SIL Open Font License 1.1", "liberation-fonts.txt"),
     Component("bzip2 (randomisation table)", "bzip2 License", "bzip2.txt"),
     Component("Android Jetpack, Jetpack Compose, Material 3", "Apache License 2.0", "androidx.txt"),

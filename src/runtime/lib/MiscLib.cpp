@@ -74,7 +74,8 @@ static void structSet(Runner& rt, Value& st, const char* name, Value v) {
 }
 static Value nineSliceStruct(Runner& rt, const NineSlice& n) {
     Value st = rt.vm.newStruct(nullptr);
-    structSet(rt, st, "enabled", Value::boolean(n.enabled));
+    st.obj()->native = true;
+    structSet(rt, st, "enabled", boolV(n.enabled));
     structSet(rt, st, "left", Value(double(n.left)));
     structSet(rt, st, "top", Value(double(n.top)));
     structSet(rt, st, "right", Value(double(n.right)));
@@ -318,20 +319,21 @@ GMFN(audio_system) { return Value(1.0); }  // audio_new_system
 
 // ---- dates (date values are kept in UTC, as the runner's other date functions)
 
-// ---- rounded rectangles: col1 at the centre, col2 at the edge; radius 10 unless given
+// ---- rounded rectangles: col1 at the centre, col2 at the edge; the "radius" (10 unless given) is
+// the whole width and height of the corners' ellipse
 static void roundRect(Runner& rt, double x1, double y1, double x2, double y2, double rx, double ry, uint32_t c1,
                       uint32_t c2, bool outline) {
     if (x2 < x1) std::swap(x1, x2);
     if (y2 < y1) std::swap(y1, y2);
-    rx = std::min(rx, (x2 - x1) / 2);
-    ry = std::min(ry, (y2 - y1) / 2);
+    rx = std::min(rx, x2 - x1) / 2;
+    ry = std::min(ry, y2 - y1) / 2;
     std::vector<std::pair<double, double>> pts;
     int seg = std::max(2, G.circlePrecision / 4);
-    double cxs[4] = {x2 - rx, x1 + rx, x1 + rx, x2 - rx}, cys[4] = {y1 + ry, y1 + ry, y2 - ry, y2 - ry};
+    double cxs[4] = {x2 - rx, x1 + rx, x1 + rx, x2 - rx}, cys[4] = {y2 - ry, y2 - ry, y1 + ry, y1 + ry};
     for (int c = 0; c < 4; c++)
         for (int i = 0; i <= seg; i++) {
             double a = (c * 90.0 + 90.0 * i / seg) * M_PI / 180.0;
-            pts.push_back({cxs[c] + std::cos(a) * rx, cys[c] - std::sin(a) * ry});
+            pts.push_back({cxs[c] + std::cos(a) * rx, cys[c] + std::sin(a) * ry});
         }
     if (outline) {
         G.primitiveBegin(3);  // pr_linestrip
@@ -372,8 +374,8 @@ template <typename F> static Value stencilSet(Runner& rt, F&& f) {
 GMFN(gpu_set_stencil_enable) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.enabled = B(0); }); }
 GMFN(gpu_set_stencil_func) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.func = I(0); }); }
 GMFN(gpu_set_stencil_ref) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.ref = I(0) & 0xFF; }); }
-GMFN(gpu_set_stencil_read_mask) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.readMask = I(0) & 0xFF; }); }
-GMFN(gpu_set_stencil_write_mask) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.writeMask = I(0) & 0xFF; }); }
+GMFN(gpu_set_stencil_read_mask) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.readMask = static_cast<uint32_t>(ARG(0).toInt64()); }); }
+GMFN(gpu_set_stencil_write_mask) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.writeMask = static_cast<uint32_t>(ARG(0).toInt64()); }); }
 GMFN(gpu_set_stencil_fail) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.fail = I(0); }); }
 GMFN(gpu_set_stencil_depth_fail) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.depthFail = I(0); }); }
 GMFN(gpu_set_stencil_pass) { return stencilSet(rt, [&](Renderer::Stencil& s) { s.pass = I(0); }); }
@@ -415,14 +417,15 @@ GMFN(gpu_get_colorwriteenable) {
     Value arr = Value::newArray();
     GMArray* a = arr.writableArray();
     a->rows.resize(1);
-    for (int i = 0; i < 4; i++) a->rows[0].push_back(Value::boolean(G.colorMask()[i]));
+    for (int i = 0; i < 4; i++) a->rows[0].push_back(boolV(G.colorMask()[i]));
     return arr;
 }
 GMFN(gpu_get_fog) {
     Value arr = Value::newArray();
     GMArray* a = arr.writableArray();
     a->rows.resize(1);
-    a->rows[0] = {Value::boolean(G.fogOn()), Value(static_cast<double>(G.fogColor())), Value(0.0), Value(1.0)};
+    a->rows[0] = {boolV(G.fogOn()), Value(static_cast<double>(G.fogColor() | (G.fogOn() ? 0xFF000000u : 0u))),
+                  Value(G.fogStart), Value(G.fogEnd)};
     return arr;
 }
 
@@ -500,6 +503,7 @@ GMFN(gpu_set_scissor) {  // (x, y, w, h) or a struct with x, y, w, h
 GMFN(gpu_get_scissor) {
     int x, y, w, h;
     G.scissor(x, y, w, h);
+    if (!w && !h) w = rt.dw.gen.windowWidth, h = rt.dw.gen.windowHeight;  // nothing drawn yet
     Value st = rt.vm.newStruct(nullptr);
     structSet(rt, st, "x", Value(static_cast<double>(x)));
     structSet(rt, st, "y", Value(static_cast<double>(y)));
@@ -704,11 +708,14 @@ GMFN(sprite_get_info) {
         structSet(rt, f, "crop_height", Value(double(t.tgtH)));
         structSet(rt, f, "original_width", Value(double(t.boundW)));
         structSet(rt, f, "original_height", Value(double(t.boundH)));
-        structSet(rt, f, "texture", texValue(t.texture));
+        structSet(rt, f, "texture", Value(static_cast<double>(t.texture)));
         fa->rows[0].push_back(f);
     }
     structSet(rt, st, "frames", frames);
-    structSet(rt, st, "nineslice", nineSliceStruct(rt, sp.nineSlice));
+    structSet(rt, st, "nineslice", sp.nineSlice.enabled ? nineSliceStruct(rt, sp.nineSlice) : Value());
+    structSet(rt, st, "rotated_bounds", Value::boolean(sp.colKind == 2));
+    structSet(rt, st, "messages", Value());
+    structSet(rt, st, "frame_info", Value());
     return st;
 }
 
@@ -747,7 +754,7 @@ static const Background* tilesetOf(Runner& rt, int i) {
 GMFN(tileset_get_texture) {
     const Background* b = tilesetOf(rt, I(0));
     if (!b || b->tpag < 0 || static_cast<size_t>(b->tpag) >= rt.dw.tpag.size()) return texValue(-1);
-    return texValue(rt.dw.tpag[b->tpag].texture);
+    return texValue(Graphics::kItemTexBase + b->tpag);
 }
 GMFN(tileset_get_uvs) {  // [left, top, right, bottom] in the texture, 0..1
     const Background* b = tilesetOf(rt, I(0));
@@ -780,11 +787,18 @@ GMFN(tileset_get_info) {
     }
     structSet(rt, st, "width", Value(w));
     structSet(rt, st, "height", Value(h));
-    structSet(rt, st, "texture", texValue(tex));
+    structSet(rt, st, "texture", Value(static_cast<double>(tex)));
+    structSet(rt, st, "sprite_index", Value(static_cast<double>(b->sprite)));
     structSet(rt, st, "tile_width", Value(double(b->tileWidth)));
     structSet(rt, st, "tile_height", Value(double(b->tileHeight)));
-    structSet(rt, st, "tile_horizontal_separator", Value(double(b->borderX)));
-    structSet(rt, st, "tile_vertical_separator", Value(double(b->borderY)));
+    // The tiles' edges are repeated around them on the texture; that got its own name in 2024.
+    bool modern = rt.dw.hasChunk("UILR");
+    if (modern) {
+        structSet(rt, st, "tile_border_x", Value(double(b->borderX)));
+        structSet(rt, st, "tile_border_y", Value(double(b->borderY)));
+    }
+    structSet(rt, st, "tile_horizontal_separator", Value(modern ? 0.0 : double(b->borderX)));
+    structSet(rt, st, "tile_vertical_separator", Value(modern ? 0.0 : double(b->borderY)));
     structSet(rt, st, "tile_columns", Value(double(b->columns)));
     structSet(rt, st, "tile_count", Value(double(b->tileCount)));
     structSet(rt, st, "frame_count", Value(double(b->framesPerTile)));
@@ -829,11 +843,14 @@ GMFN(room_get_info) {
     structSet(rt, st, "width", num(rm.width));
     structSet(rt, st, "height", num(rm.height));
     structSet(rt, st, "persistent", Value::boolean(rm.persistent));
-    structSet(rt, st, "colour", num(rm.bgColor & 0xFFFFFF));
     structSet(rt, st, "creationCode", num(rm.creationCode));  // the code entry (YoYo's runner: the function)
-    structSet(rt, st, "physicsWorld", Value::boolean(false));
+    structSet(rt, st, "physicsWorld", Value::boolean(rm.physicsWorld));
+    if (rm.physicsWorld) {
+        structSet(rt, st, "physicsGravityX", num(rm.physicsGravityX));
+        structSet(rt, st, "physicsGravityY", num(rm.physicsGravityY));
+        structSet(rt, st, "physicsPixToMeters", num(rm.physicsPixToMetres));
+    }
     structSet(rt, st, "enableViews", Value::boolean(rm.flags & 1));
-    structSet(rt, st, "clearDisplayBuffer", Value::boolean((rm.flags & 4) == 0));
     structSet(rt, st, "clearViewportBackground", Value::boolean(rm.drawBgColor));
     if (wantViews) {
         std::vector<Value> views;
@@ -866,13 +883,13 @@ GMFN(room_get_info) {
             structSet(rt, s, "y", num(in.y));
             bool validObj = in.object >= 0 && static_cast<size_t>(in.object) < rt.dw.objects.size();
             structSet(rt, s, "object_index", Value(validObj ? std::string(rt.dw.objects[in.object].name) : std::string()));
-            structSet(rt, s, "id", num(in.id));
+            structSet(rt, s, "id", refV(RefKind::Instance, in.id));
             structSet(rt, s, "angle", num(in.rotation));
             structSet(rt, s, "xscale", num(in.scaleX));
             structSet(rt, s, "yscale", num(in.scaleY));
             structSet(rt, s, "image_speed", num(in.imageSpeed));
             structSet(rt, s, "image_index", num(in.imageIndex));
-            structSet(rt, s, "colour", num(in.color & 0xFFFFFF));
+            structSet(rt, s, "colour", num(static_cast<int32_t>(in.color)));  // with the alpha on top
             structSet(rt, s, "creation_code", num(in.creationCode));
             structSet(rt, s, "pre_creation_code", num(in.preCreateCode));
             insts.push_back(s);
@@ -885,7 +902,6 @@ GMFN(room_get_info) {
             Value s = rt.vm.newStruct(nullptr);
             structSet(rt, s, "name", Value(std::string(L.name)));
             structSet(rt, s, "id", num(L.id));
-            structSet(rt, s, "type", num(static_cast<double>(L.type)));
             structSet(rt, s, "depth", num(L.depth));
             structSet(rt, s, "xoffset", num(L.xOffset));
             structSet(rt, s, "yoffset", num(L.yOffset));
@@ -893,7 +909,11 @@ GMFN(room_get_info) {
             structSet(rt, s, "vspeed", num(L.vSpeed));
             structSet(rt, s, "visible", Value::boolean(L.visible));
             structSet(rt, s, "effectEnabled", Value::boolean(L.fxEnabled));
-            structSet(rt, s, "effectType", L.fxType.empty() ? num(-1) : Value(std::string(L.fxType)));
+            structSet(rt, s, "effectToBeEnabled", Value::boolean(L.fxEnabled));
+            structSet(rt, s, "effect", L.fxType.empty() ? num(-1) : Value(std::string(L.fxType)));
+            structSet(rt, s, "beginScript", num(-1));
+            structSet(rt, s, "endScript", num(-1));
+            structSet(rt, s, "shaderID", refV(RefKind::Shader, -1));
             std::vector<Value> params;
             for (auto& [name, value] : L.fxParams) {
                 Value p = rt.vm.newStruct(nullptr);
@@ -901,12 +921,19 @@ GMFN(room_get_info) {
                 structSet(rt, p, "value", Value(std::string(value)));
                 params.push_back(p);
             }
-            structSet(rt, s, "effectParams", arrayValue(std::move(params)));
+            if (!params.empty()) structSet(rt, s, "effectParams", arrayValue(std::move(params)));
             if (wantElements) {
                 std::vector<Value> els;
-                auto element = [&](int type) {
+                auto element = [&](int type, std::string_view name = {}) {
                     Value e = rt.vm.newStruct(nullptr);
                     structSet(rt, e, "type", num(type));
+                    // The element's id exists only while the room does.
+                    double id = -1;
+                    if (r == rt.room)
+                        for (auto& [eid, el] : rt.layerElements)
+                            if (el.layer == static_cast<int32_t>(L.id) && static_cast<int>(el.type) == type && el.name == name) id = eid;
+                    structSet(rt, e, "id", num(id));
+                    if (!name.empty()) structSet(rt, e, "name", Value(std::string(name)));
                     els.push_back(e);
                     return e;
                 };
@@ -916,10 +943,11 @@ GMFN(room_get_info) {
                 };
                 switch (L.type) {
                     case LayerType::Background: {
-                        Value e = element(1);
+                        Value e = element(1, L.name);
                         structSet(rt, e, "visible", Value::boolean(L.bgVisible));
-                        structSet(rt, e, "foreground", Value::boolean(L.bgForeground));
-                        structSet(rt, e, "sprite_index", num(L.bgSprite));
+                        structSet(rt, e, "sprite_index", refV(RefKind::Sprite, L.bgSprite));
+                        structSet(rt, e, "xscale", num(1));
+                        structSet(rt, e, "yscale", num(1));
                         structSet(rt, e, "htiled", Value::boolean(L.bgHTiled));
                         structSet(rt, e, "vtiled", Value::boolean(L.bgVTiled));
                         structSet(rt, e, "stretch", Value::boolean(L.bgStretch));
@@ -932,16 +960,17 @@ GMFN(room_get_info) {
                     case LayerType::Instances:
                         for (uint32_t id : L.instanceIds) {
                             Value e = element(2);
-                            structSet(rt, e, "inst_id", num(id));
+                            structSet(rt, e, "inst_id", refV(RefKind::Instance, static_cast<int32_t>(id)));
                         }
                         break;
                     case LayerType::Tiles: {
-                        Value e = element(5);
+                        Value e = element(5, L.name);
+                        structSet(rt, e, "data_mask", num(0x7FFFFFFF));
                         structSet(rt, e, "x", num(0));
                         structSet(rt, e, "y", num(0));
                         structSet(rt, e, "width", num(L.tilesX));
                         structSet(rt, e, "height", num(L.tilesY));
-                        structSet(rt, e, "tileset_index", num(L.tileset));
+                        structSet(rt, e, "tileset_index", refV(RefKind::Tileset, L.tileset));
                         if (wantTiles) {
                             std::vector<Value> tiles;
                             for (uint32_t t : L.tiles) tiles.push_back(num(t));
@@ -967,9 +996,9 @@ GMFN(room_get_info) {
                         }
                         auto assets = [&](const std::vector<RoomSpriteAsset>& list, int type) {
                             for (const RoomSpriteAsset& a : list) {
-                                Value e = element(type);
-                                structSet(rt, e, "id", Value(std::string(a.name)));
-                                structSet(rt, e, type == 8 ? "seq_id" : "sprite_index", num(a.sprite));
+                                Value e = element(type, a.name);
+                                structSet(rt, e, type == 8 ? "seq_id" : "sprite_index",
+                                          refV(type == 8 ? RefKind::Sequence : RefKind::Sprite, a.sprite));
                                 structSet(rt, e, "x", num(a.x));
                                 structSet(rt, e, "y", num(a.y));
                                 structSet(rt, e, "image_xscale", num(a.scaleX));
@@ -1065,15 +1094,12 @@ GMFN(application_get_position) {  // the application surface fills the game wind
 static bool gSurfaceDepthDisabled = false;
 GMFN(surface_depth_disable) { gSurfaceDepthDisabled = B(0); return Value(); }
 GMFN(surface_get_depth_disable) { return boolV(gSurfaceDepthDisabled); }
-GMFN(surface_format_is_supported) { return boolV(I(0) == 0); }  // surface_rgba8unorm only
-// Surfaces are always 8-bit RGBA (surface_rgba8unorm = 0), whatever format was asked for.
-GMFN(surface_get_format) { return Value(G.surfaceExists(I(0)) ? 0.0 : -1.0); }
+GMFN(surface_format_is_supported) { return boolV(G.renderer().formatSupported(I(0))); }
+GMFN(surface_get_format) { return Value(static_cast<double>(G.surfaceFormat(I(0)))); }
 GMFN(surface_create_ext) {  // (name, w, h): an HTML5 canvas-backed surface elsewhere; a plain one here
-    return Value(static_cast<double>(G.surfaceCreate(I(1), I(2))));
+    return refV(RefKind::Surface, G.surfaceCreate(I(1), I(2)));
 }
 // Extension options (2022.2+) aren't loaded from the data: no option has a value.
-GMFN(extension_get_option_value) { GM_UNUSED_FN_ARGS; return Value(); }
-GMFN(extension_get_options) { GM_UNUSED_FN_ARGS; return rt.vm.newStruct(nullptr); }
 GMFN(is_handle) { return yesNo(ARG(0).isRef() || (gTypedRefs && ARG(0).isMethod() && !ARG(0).method()->isMethod)); }
 GMFN(audio_system_is_initialised) { return boolV(true); }
 static bool gMouseLocked = false;
@@ -1185,7 +1211,7 @@ static const Font* fontAt(Runner& rt, int f) {
 }
 GMFN(font_get_texture) {
     const Font* f = fontAt(rt, I(0));
-    return texValue(f && f->tpag >= 0 ? rt.dw.tpag[f->tpag].texture : -1);
+    return texValue(f && f->tpag >= 0 ? Graphics::kItemTexBase + f->tpag : -1);
 }
 GMFN(font_get_uvs) {
     const Font* f = fontAt(rt, I(0));
@@ -1204,26 +1230,39 @@ static Value runtimeFontInfo(Runner& rt, int font) {
     Value st = rt.vm.newStruct(nullptr);
     structSet(rt, st, "ascenderOffset", Value(0.0));
     structSet(rt, st, "ascender", Value(0.0));
-    structSet(rt, st, "sdfSpread", Value(0.0));
+    structSet(rt, st, "sdfSpread", Value(info.sprite >= 0 ? 8.0 : 0.0));
     structSet(rt, st, "sdfEnabled", Value::boolean(false));
     structSet(rt, st, "freetype", Value::boolean(info.trueType));
-    structSet(rt, st, "size", Value(info.points));
-    structSet(rt, st, "spriteIndex", Value(static_cast<double>(info.sprite)));
-    structSet(rt, st, "texture", texValue(-1));
-    structSet(rt, st, "name", Value(""));
+    structSet(rt, st, "size", Value(info.sprite >= 0 ? 12.0 : info.points));
+    structSet(rt, st, "spriteIndex", refV(RefKind::Sprite, info.sprite));
+    structSet(rt, st, "texture", Value(-1.0));
+    structSet(rt, st, "name", Value(info.sprite >= 0 ? std::string(rt.dw.sprites[info.sprite].name) : std::string()));
     structSet(rt, st, "bold", Value::boolean(false));
     structSet(rt, st, "italic", Value::boolean(false));
     structSet(rt, st, "effectsEnabled", Value::boolean(false));
+    Value effects = rt.vm.newStruct(nullptr);
+    for (const char* flag : {"dropShadowEnable", "glowEnable", "outlineEnable"}) structSet(rt, effects, flag, Value::boolean(false));
+    const std::pair<const char*, double> defaults[] = {
+        {"coreAlpha", 1}, {"coreColour", 4294967295.0}, {"dropShadowAlpha", 1}, {"dropShadowColour", 4278190080.0},
+        {"dropShadowOffsetX", 0}, {"dropShadowOffsetY", 0}, {"dropShadowSoftness", 0}, {"glowAlpha", 1},
+        {"glowColour", 4294967295.0}, {"glowEnd", 32}, {"glowStart", 0}, {"outlineAlpha", 1},
+        {"outlineColour", 4294967295.0}, {"outlineDistance", 1}, {"thickness", 0}};
+    for (const auto& [name, v] : defaults) structSet(rt, effects, name, Value(v));
+    structSet(rt, st, "effectParams", effects);
     Value glyphs = rt.vm.newStruct(nullptr);
+    if (info.sprite >= 0 && std::none_of(info.glyphs.begin(), info.glyphs.end(), [](auto& g) { return g.ch == U' '; }))
+        info.glyphs.push_back({U' ', static_cast<int>(info.glyphs.size()), 0, 0, 0, 0, 0, 0});  // GameMaker adds a space
     for (const auto& g : info.glyphs) {
         Value ge = rt.vm.newStruct(nullptr);
         structSet(rt, ge, "char", Value(static_cast<double>(info.sprite >= 0 ? g.frame : static_cast<int>(g.ch))));
-        structSet(rt, ge, "x", Value(static_cast<double>(g.x)));
-        structSet(rt, ge, "y", Value(static_cast<double>(g.y)));
-        structSet(rt, ge, "w", Value(static_cast<double>(g.w)));
-        structSet(rt, ge, "h", Value(static_cast<double>(g.h)));
-        structSet(rt, ge, "shift", Value(g.advance));
-        structSet(rt, ge, "offset", Value(g.offset));
+        if (info.sprite < 0) {
+            structSet(rt, ge, "x", Value(static_cast<double>(g.x)));
+            structSet(rt, ge, "y", Value(static_cast<double>(g.y)));
+            structSet(rt, ge, "w", Value(static_cast<double>(g.w)));
+            structSet(rt, ge, "h", Value(static_cast<double>(g.h)));
+            structSet(rt, ge, "shift", Value(g.advance));
+            structSet(rt, ge, "offset", Value(g.offset));
+        }
         rt.vm.setInstanceVar(glyphs.obj()->inst, rt.vm.varIdForName(utf8Encode(std::u32string(1, g.ch))), ge);
     }
     structSet(rt, st, "glyphs", glyphs);
@@ -1301,7 +1340,7 @@ static int32_t tagKey(Runner& rt, const Value& asset, int type) {
         if ((i = findIn(rt.dw.backgrounds, n)) >= 0) return (13 << 24) | i;
         return -1;
     }
-    type = modernAssetType(rt, type);
+    type = asset.type() == VT::Ref ? refAssetType(asset.refKind()) : modernAssetType(rt, type);
     if (type < 0) return -1;
     return (type << 24) | (asset.toInt() & 0xFFFFFF);
 }
@@ -1548,8 +1587,8 @@ void registerMiscBuiltins(Runner& rt) {
     GMALIAS(texture_get_height, texture_get_width); GMREG(texture_get_texel_width); GMREG(texture_get_texel_height);
     GMREG(draw_sprite_pos); GMREG(sprite_get_info); GMREG(asset_get_ids); GMREG(application_get_position);
     GMREG(surface_depth_disable); GMREG(surface_get_depth_disable); GMREG(surface_format_is_supported);
-    GMREG(surface_get_format); GMREG(surface_create_ext); GMREG(extension_get_option_value);
-    GMREG(extension_get_options); GMREG(is_handle);
+    GMREG(surface_get_format); GMREG(surface_create_ext);
+    GMREG(is_handle);
     GMREG(audio_system_is_initialised); GMREG(window_mouse_set_locked); GMREG(window_mouse_get_locked);
     GMREG(mouse_wheel_up); GMREG(mouse_wheel_down); GMREG(draw_get_halign); GMREG(draw_get_valign);
     GMREG(math_set_epsilon); GMREG(math_get_epsilon); GMREG(point_distance_3d); GMREG(ds_grid_add_region);

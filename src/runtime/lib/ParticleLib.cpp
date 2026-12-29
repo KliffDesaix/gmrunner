@@ -114,18 +114,30 @@ static double randomizeTime(Runner& rt, double minv, double maxv, int unit) {
 // without a delay go off at once.
 int ParticleStore::instantiate(int asset) {
     if (asset < 0 || static_cast<size_t>(asset) >= rt.dw.psSystems.size()) return -1;
-    const PsSystem& a = rt.dw.psSystems[asset];
     systems.emplace_back();
     int id = static_cast<int>(systems.size() - 1);
-    ParticleSystem& s = systems.back();
+    describe(asset, systems.back());
+    for (size_t em = 0; em < systems[id].emitters.size(); em++) {
+        ParticleEmitter& e = systems[id].emitters[em];
+        e.delayCurrent = randomizeTime(rt, e.delayMin, e.delayMax, e.delayUnit);
+        e.intervalCurrent = randomizeTime(rt, e.intervalMin, e.intervalMax, e.intervalUnit);
+        if (e.enabled && e.burstMode && e.delayCurrent <= 0) burst(id, static_cast<int>(em), e.partType, e.number);
+    }
+    return id;
+}
+
+void ParticleStore::describe(int asset, ParticleSystem& s) const {
+    const PsSystem& a = rt.dw.psSystems[asset];
+    s.asset = asset;
     s.originX = a.originX;
     s.originY = a.originY;
     s.oldToNew = a.drawOrder == 0;
+    s.globalSpace = a.globalSpace;
     for (auto it = a.emitters.rbegin(); it != a.emitters.rend(); ++it) {
         if (*it < 0 || static_cast<size_t>(*it) >= rt.dw.psEmitters.size()) continue;
         const PsEmitter& t = rt.dw.psEmitters[*it];
-        int em = createEmitter(id);
-        ParticleEmitter& e = systems[id].emitters[em];
+        ParticleEmitter e;
+        e.name = std::string(t.name);
         e.enabled = t.enabled;
         e.burstMode = t.mode != 0;
         e.number = t.count;
@@ -136,12 +148,10 @@ int ParticleStore::instantiate(int asset) {
         e.ymin = t.regionY - t.regionH * 0.5, e.ymax = t.regionY + t.regionH * 0.5;
         e.partType = assetTypes[*it];
         e.delayMin = t.delayMin, e.delayMax = t.delayMax, e.delayUnit = t.delayUnit;
-        e.delayCurrent = randomizeTime(rt, t.delayMin, t.delayMax, t.delayUnit);
         e.intervalMin = t.intervalMin, e.intervalMax = t.intervalMax, e.intervalUnit = t.intervalUnit;
-        e.intervalCurrent = randomizeTime(rt, t.intervalMin, t.intervalMax, t.intervalUnit);
-        if (e.enabled && e.burstMode && e.delayCurrent <= 0) burst(id, em, e.partType, e.number);
+        s.emitters.push_back(std::move(e));
     }
-    return id;
+    for (int32_t i : a.added) s.emitters.push_back(addedEmitters[i]);
 }
 
 double ParticleStore::random(double range) { return rt.rng.next() * range; }
@@ -221,7 +231,20 @@ int ParticleStore::createEmitter(int sys) {
     return static_cast<int>(s->emitters.size() - 1);
 }
 
-void ParticleStore::emit(int sys, int em, double x, double y, int typeId, int number, bool colored, uint32_t color) {
+void ParticleStore::place(const ParticleSystem& s, double& x, double& y, double& turn) const {
+    if (!s.globalSpace) return;
+    auto apply = [&](double ox, double oy, double xs, double ys, double angle, double px, double py) {
+        double r = angle * M_PI / 180.0, u = (x - ox) * xs, v = (y - oy) * ys;
+        x = px + u * std::cos(r) + v * std::sin(r);
+        y = py - u * std::sin(r) + v * std::cos(r);
+        turn += angle;
+    };
+    apply(s.originX, s.originY, s.xscale, s.yscale, s.angle, s.x, s.y);
+    if (const LayerElement* e = rt.elementById(s.element)) apply(0, 0, e->xscale, e->yscale, e->angle, e->x, e->y);
+}
+
+void ParticleStore::emit(int sys, int em, double x, double y, int typeId, int number, bool colored, uint32_t color,
+                         double turn) {
     ParticleSystem* s = system(sys);
     if (!s) return;
     for (int i = 0; i < number; i++) {
@@ -232,7 +255,7 @@ void ParticleStore::emit(int sys, int em, double x, double y, int typeId, int nu
         p.x = x;
         p.y = y;
         p.speed = myRandom(t->spMin, t->spMax, DISTR_LINEAR);
-        p.dir = myRandom(t->dirMin, t->dirMax, DISTR_LINEAR);
+        p.dir = myRandom(t->dirMin, t->dirMax, DISTR_LINEAR) + turn;
         p.ang = myRandom(t->angMin, t->angMax, DISTR_LINEAR);
         p.lifetime = myRandom(t->lifeMin, t->lifeMax, DISTR_LINEAR);
         p.colMode = t->colMode;
@@ -264,7 +287,9 @@ void ParticleStore::create(int sys, double x, double y, int typeId, int number, 
             if (s->emitters[i].enabled && s->emitters[i].created) em = static_cast<int>(i);
         if (em < 0) em = createEmitter(sys);
     }
-    emit(sys, em, x, y, typeId, number, colored, color);
+    double turn = 0;
+    place(*system(sys), x, y, turn);
+    emit(sys, em, x, y, typeId, number, colored, color, turn);
 }
 
 void ParticleStore::burstRegion(int sys, int em, double x, double y, double w, double h, int shape, int distr,
@@ -297,7 +322,9 @@ void ParticleStore::burstRegion(int sys, int em, double x, double y, double w, d
         }
         double px = shape == ESHAPE_LINE ? x + w * xx : x + w * xx;
         double py = shape == ESHAPE_LINE ? y + h * xx : y + h * yy;
-        emit(sys, em, px, py, typeId, 1);
+        double turn = 0;
+        if (const ParticleSystem* s = system(sys)) place(*s, px, py, turn);
+        emit(sys, em, px, py, typeId, 1, false, 0, turn);
     }
 }
 
@@ -432,10 +459,11 @@ void ParticleStore::draw(int sysId, const float* world, uint32_t color, double a
     // A system that is turned, scaled or has an origin, or is placed by a sequence, is drawn in
     // its own space: origin, scale, rotation, then its position, then `world`.
     Renderer& r = g.renderer();
-    const bool transformed = world || s->angle != 0 || s->xscale != 1 || s->yscale != 1 || s->originX != 0 ||
-                             s->originY != 0;
+    if (s->globalSpace) world = nullptr;
+    const bool transformed = !s->globalSpace && (world || s->angle != 0 || s->xscale != 1 || s->yscale != 1 || s->originX != 0 ||
+                             s->originY != 0);
     float savedWorld[16];
-    double ox = s->x, oy = s->y;
+    double ox = s->globalSpace ? 0 : s->x, oy = s->globalSpace ? 0 : s->y;
     if (transformed) {
         std::copy(r.worldMatrix(), r.worldMatrix() + 16, savedWorld);
         double rad = s->angle * M_PI / 180.0, c = std::cos(rad), sn = std::sin(rad);
@@ -508,20 +536,15 @@ GMFN(part_system_create_layer) {  // (layer, persistent, [asset]): drawn at the 
         PS.systems.emplace_back();
         id = static_cast<int>(PS.systems.size() - 1);
     }
+    if (Layer* L = rt.layerFromValue(ARG(0))) rt.putParticlesOnLayer(id, *L);
     ParticleSystem& s = PS.systems[id];
-    if (Layer* L = rt.layerFromValue(ARG(0))) {
-        s.depth = L->depth;
-        s.layer = L->id;
-    }
     s.persistent = argc > 1 && B(1);
     return Value(static_cast<double>(id));
 }
 GMFN(part_system_angle) { if (ParticleSystem* s = PS.system(I(0))) s->angle = D(1); return Value(); }
 GMFN(part_system_destroy) {
-    if (ParticleSystem* s = PS.system(I(0))) {
-        *s = ParticleSystem();
-        s->live = false;
-    }
+    if (PS.system(I(0))) rt.takeParticlesOffLayer(I(0));
+    PS.destroy(I(0));
     return Value();
 }
 GMFN(part_system_exists) { return boolV(PS.system(I(0)) != nullptr); }
@@ -532,11 +555,20 @@ GMFN(part_system_clear) {  // removes particles and emitters, keeps position and
     }
     return Value();
 }
-GMFN(part_system_depth) { if (ParticleSystem* s = PS.system(I(0))) s->depth = D(1); return Value(); }
-GMFN(part_system_layer) {
-    ParticleSystem* s = PS.system(I(0));
-    if (Layer* L = rt.layerFromValue(ARG(1)); s && L) s->depth = L->depth;
+GMFN(part_system_depth) {  // takes it off its layer
+    if (ParticleSystem* s = PS.system(I(0))) {
+        rt.takeParticlesOffLayer(I(0));
+        s->depth = D(1);
+    }
     return Value();
+}
+GMFN(part_system_layer) {
+    if (Layer* L = rt.layerFromValue(ARG(1)); L && PS.system(I(0))) rt.putParticlesOnLayer(I(0), *L);
+    return Value();
+}
+GMFN(part_system_get_layer) {
+    ParticleSystem* s = PS.system(I(0));
+    return Value(s ? static_cast<double>(s->layer) : -1.0);
 }
 GMFN(part_system_position) {
     if (ParticleSystem* s = PS.system(I(0))) {
@@ -572,6 +604,160 @@ GMFN(part_particles_count) {
     size_t n = s->particles.size();
     for (auto& e : s->emitters) n += e.particles.size();
     return Value(static_cast<double>(n));
+}
+
+GMFN(part_system_global_space) { if (ParticleSystem* s = PS.system(I(0))) s->globalSpace = B(1); return Value(); }
+
+// ---- part_system_get_info, particle_get_info and particle_add: a system's emitters and their types
+// as structs. The same tables serve for writing and reading them.
+namespace {
+template <typename T> using NumberFields = std::vector<std::pair<const char*, double T::*>>;
+template <typename T> using IntFields = std::vector<std::pair<const char*, int T::*>>;
+template <typename T> using BoolFields = std::vector<std::pair<const char*, bool T::*>>;
+using E = ParticleEmitter;
+using T = ParticleType;
+const NumberFields<E> kEmitterNumbers = {{"delay_min", &E::delayMin}, {"delay_max", &E::delayMax},
+    {"interval_min", &E::intervalMin}, {"interval_max", &E::intervalMax}, {"xmin", &E::xmin}, {"xmax", &E::xmax},
+    {"ymin", &E::ymin}, {"ymax", &E::ymax}};
+const IntFields<E> kEmitterInts = {{"delay_unit", &E::delayUnit}, {"interval_unit", &E::intervalUnit},
+    {"distribution", &E::distr}, {"shape", &E::shape}};
+const BoolFields<E> kEmitterBools = {{"relative", &E::relative}, {"enabled", &E::enabled}};
+const NumberFields<T> kTypeNumbers = {{"size_xmin", &T::sizeMinX}, {"size_xmax", &T::sizeMaxX}, {"size_ymin", &T::sizeMinY},
+    {"size_ymax", &T::sizeMaxY}, {"size_xincr", &T::sizeIncrX}, {"size_yincr", &T::sizeIncrY},
+    {"size_xwiggle", &T::sizeRandX}, {"size_ywiggle", &T::sizeRandY}, {"xscale", &T::xscale}, {"yscale", &T::yscale},
+    {"speed_min", &T::spMin}, {"speed_max", &T::spMax}, {"speed_incr", &T::spIncr}, {"speed_wiggle", &T::spRand},
+    {"dir_min", &T::dirMin}, {"dir_max", &T::dirMax}, {"dir_incr", &T::dirIncr}, {"dir_wiggle", &T::dirRand},
+    {"grav_amount", &T::grav}, {"grav_dir", &T::gravDir}, {"ang_min", &T::angMin}, {"ang_max", &T::angMax},
+    {"ang_incr", &T::angIncr}, {"ang_wiggle", &T::angRand}, {"alpha1", &T::alphaStart}, {"alpha2", &T::alphaMiddle},
+    {"alpha3", &T::alphaEnd}};
+const IntFields<T> kTypeInts = {{"sprite", &T::sprite}, {"frame", &T::spriteStart}, {"shape", &T::shape},
+    {"life_min", &T::lifeMin}, {"life_max", &T::lifeMax}, {"death_type", &T::deathType}, {"death_number", &T::deathNumber},
+    {"step_type", &T::stepType}, {"step_number", &T::stepNumber}, {"color_mode", &T::colMode}};
+const BoolFields<T> kTypeBools = {{"animate", &T::spriteAnim}, {"stretch", &T::spriteStretch}, {"random", &T::spriteRandom},
+    {"ang_relative", &T::angDir}, {"additive", &T::additive}};
+const char* const kTypeColors[] = {"color1", "color2", "color3", "color4", "color5", "color6"};
+
+struct Fields {  // a struct's fields by name
+    Runner& rt;
+    Value st;
+    void set(const char* name, Value v) { rt.vm.setInstanceVar(st.obj()->inst, rt.vm.varIdForName(name), std::move(v)); }
+    Value get(const char* name) const { return st.obj() ? rt.vm.getInstanceVar(st.obj()->inst, rt.vm.varIdForName(name)) : Value(); }
+    template <typename S>
+    void write(const S& s, const NumberFields<S>& n, const IntFields<S>& i, const BoolFields<S>& b) {
+        for (auto& [name, m] : n) set(name, Value(s.*m));
+        for (auto& [name, m] : i) set(name, Value(static_cast<double>(s.*m)));
+        for (auto& [name, m] : b) set(name, Value::boolean(s.*m));
+    }
+    template <typename S>
+    void read(S& s, const NumberFields<S>& n, const IntFields<S>& i, const BoolFields<S>& b) const {
+        Value v;
+        for (auto& [name, m] : n)
+            if (!(v = get(name)).isUndefined()) s.*m = v.num();
+        for (auto& [name, m] : i)
+            if (!(v = get(name)).isUndefined()) s.*m = v.toInt();
+        for (auto& [name, m] : b)
+            if (!(v = get(name)).isUndefined()) s.*m = v.truthy();
+    }
+};
+
+Value systemInfo(Runner& rt, const ParticleSystem& s, const std::string& name, bool instance) {
+    Fields info{rt, rt.vm.newStruct(nullptr)};
+    info.set("name", Value(name));
+    info.set("xorigin", Value(s.originX));
+    info.set("yorigin", Value(s.originY));
+    info.set("angle", Value(s.angle));
+    info.set("color", Value(static_cast<double>(s.color)));
+    info.set("xdraw", Value(s.x));
+    info.set("ydraw", Value(s.y));
+    info.set("oldtonew", Value::boolean(s.oldToNew));
+    info.set("global_space", Value::boolean(s.globalSpace));
+    Value emitters = Value::newArray();
+    emitters.writableArray()->rows.resize(1);
+    int index = 0;
+    for (const ParticleEmitter& e : s.emitters) {
+        if (!e.created) continue;
+        Fields f{rt, rt.vm.newStruct(nullptr)};
+        f.set("ind", refV(RefKind::ParticleEmitter, index++));
+        f.set("name", Value(e.name));
+        f.set("mode", Value(s.asset < 0 ? -1.0 : e.burstMode ? 1.0 : 0.0));
+        f.set("number", Value(e.number));
+        f.write(e, kEmitterNumbers, kEmitterInts, kEmitterBools);
+        // Of a system in a room, only streaming emitters have a type.
+        const ParticleType* t = !instance || e.number > 0 ? rt.particles->type(e.partType) : nullptr;
+        if (t) {
+            Fields p{rt, rt.vm.newStruct(nullptr)};
+            p.set("ind", refV(RefKind::ParticleType, e.partType));
+            p.write(*t, kTypeNumbers, kTypeInts, kTypeBools);
+            p.set("sprite", refV(RefKind::Sprite, t->sprite));
+            p.set("death_type", refV(RefKind::ParticleType, t->deathType));
+            p.set("step_type", refV(RefKind::ParticleType, t->stepType));
+            for (int c = 0; c < 6; c++) p.set(kTypeColors[c], Value(t->colPar[c]));
+            f.set("parttype", p.st);
+        } else {
+            f.set("parttype", Value());
+        }
+        emitters.writableArray()->rows[0].push_back(f.st);
+    }
+    info.set("emitters", emitters);
+    return info.st;
+}
+}  // namespace
+GMFN(part_system_get_info) {
+    const ParticleSystem* s = PS.system(I(0));
+    if (!s) return Value();
+    return systemInfo(rt, *s, s->asset >= 0 ? std::string(rt.dw.psSystems[s->asset].name) : std::string(), true);
+}
+GMFN(particle_exists) {
+    int i = I(0);
+    return boolV(i >= 0 && static_cast<size_t>(i) < rt.dw.psSystems.size() && !rt.dw.psSystems[i].deleted);
+}
+GMFN(particle_get_info) {
+    int i = I(0);
+    if (i < 0 || static_cast<size_t>(i) >= rt.dw.psSystems.size() || rt.dw.psSystems[i].deleted) return Value();
+    const PsSystem& a = rt.dw.psSystems[i];
+    ParticleSystem s;  // as an instance of it, before anything is emitted
+    PS.describe(i, s);
+    return systemInfo(rt, s, std::string(a.name), false);
+}
+GMFN(particle_delete) {
+    if (int i = I(0); i >= 0 && static_cast<size_t>(i) < rt.dw.psSystems.size()) rt.dw.psSystems[i].deleted = true;
+    return Value();
+}
+GMFN(particle_add) {  // (info): a new asset from a struct as particle_get_info returns
+    if (!ARG(0).obj()) {
+        rt.vm.error("particle_add: the argument needs to be a struct");
+        return Value(-1.0);
+    }
+    Fields info{rt, ARG(0)};
+    PsSystem a;
+    Value v;
+    if (!(v = info.get("xorigin")).isUndefined()) a.originX = v.toInt();
+    if (!(v = info.get("yorigin")).isUndefined()) a.originY = v.toInt();
+    if (!(v = info.get("oldtonew")).isUndefined()) a.drawOrder = v.truthy() ? 0 : 1;
+    if (!(v = info.get("global_space")).isUndefined()) a.globalSpace = v.truthy();
+    Value list = info.get("emitters");
+    if (const GMArray* emitters = list.arr(); emitters && !emitters->rows.empty())
+        for (const Value& st : emitters->rows[0]) {
+            if (!st.obj()) continue;
+            Fields f{rt, st};
+            ParticleEmitter e;
+            f.read(e, kEmitterNumbers, kEmitterInts, kEmitterBools);
+            if (!(v = f.get("mode")).isUndefined()) e.burstMode = v.toInt() != 0;
+            if (!(v = f.get("number")).isUndefined()) e.number = v.num();
+            if (Value type = f.get("parttype"); type.obj()) {
+                Fields p{rt, type};
+                ParticleType t;
+                p.read(t, kTypeNumbers, kTypeInts, kTypeBools);
+                for (int c = 0; c < 6; c++)
+                    if (!(v = p.get(kTypeColors[c])).isUndefined()) t.colPar[c] = v.num();
+                e.partType = static_cast<int>(PS.types.size());
+                PS.types.push_back(t);
+            }
+            a.added.push_back(static_cast<int32_t>(PS.addedEmitters.size()));
+            PS.addedEmitters.push_back(e);
+        }
+    rt.dw.psSystems.push_back(std::move(a));
+    return refV(RefKind::ParticleSystem, static_cast<int32_t>(rt.dw.psSystems.size() - 1));
 }
 
 // ---- emitters
@@ -881,6 +1067,8 @@ void registerParticleBuiltins(Runner& rt) {
     gEffects = EffectState();
     GMREG(effect_create_above); GMREG(effect_create_below); GMREG(effect_create_depth); GMREG(effect_create_layer);
     GMREG(effect_clear);
+    GMREG(part_system_get_layer); GMREG(part_system_global_space); GMREG(part_system_get_info);
+    GMREG(particle_exists); GMREG(particle_get_info); GMREG(particle_add); GMREG(particle_delete);
     GMREG(part_system_create); GMREG(part_system_create_layer); GMREG(part_system_destroy); GMREG(part_system_angle);
     GMREG(part_system_exists); GMREG(part_system_clear); GMREG(part_system_depth); GMREG(part_system_layer);
     GMREG(part_system_position); GMREG(part_system_color); GMALIAS(part_system_colour, part_system_color);

@@ -218,7 +218,7 @@ void VM::setInstanceVar(Instance* inst, int32_t id, Value v) { inst->vars.getOrC
 
 static int16_t instanceBuiltin(std::string_view name) {
     int16_t b = builtinVarId(name);
-    return b >= 0 && (b <= BV_timeline_loop || b == BV_layer) ? b : -1;
+    return b >= 0 && (b <= BV_timeline_loop || b == BV_layer || (b >= BV_phy_active && b <= BV_phy_speed_y)) ? b : -1;
 }
 Value VM::memberGet(Instance* inst, int32_t id) {
     if (!inst->structObj)
@@ -899,11 +899,39 @@ Value VM::newStruct(Instance* creator) {
 // ---------------------------------------------------------------------------------------------
 // Execution
 
+// What catch gets: a thrown value as it is; for a runtime error the struct GameMaker passes
+// (message, longMessage, script, stacktrace).
+Value VM::exceptionValue(const std::exception& e, int32_t code, Instance* self) {
+    if (auto* t = dynamic_cast<const GMLThrow*>(&e)) return t->value;
+    std::string message = e.what();
+    if (size_t at = message.find(" @"); at != std::string::npos) message.resize(at);
+    std::string script = code >= 0 ? std::string(rt_.dw.code[code].name) : "";
+    Value exception = newStruct(self);
+    Instance* s = exception.obj()->inst;
+    memberSet(s, varIdForName("message"), Value(message));
+    memberSet(s, varIdForName("longMessage"), Value("ERROR in action number 1\n" + message));
+    memberSet(s, varIdForName("script"), Value(script));
+    Value trace = Value::newArray();
+    trace.writableArray()->rows.assign(1, {Value(script)});
+    memberSet(s, varIdForName("stacktrace"), trace);
+    return exception;
+}
+
 Value VM::run(int32_t code, Instance* self, Instance* other, int argc, Value* args) {
     try {
         return call(code, self, other, argc, args);
     } catch (const GMLError& e) {
         rt_.report(Runner::DiagKind::Error, "error in " + std::string(rt_.dw.code[code].name) + ": " + e.what());
+        // The game's own handler, once. GameMaker then ends the game; here it goes on, as without one.
+        if (!rt_.unhandledHandler.isUndefined()) {
+            Value handler = std::move(rt_.unhandledHandler), exception = exceptionValue(e, code, self);
+            rt_.unhandledHandler = Value();
+            try {
+                callValue(handler, self, other, 1, &exception);
+            } catch (const std::exception& e2) {
+                rt_.report(Runner::DiagKind::Error, std::string("error in the exception handler: ") + e2.what());
+            }
+        }
     } catch (const std::exception& e) {
         rt_.report(Runner::DiagKind::Error,
                    "internal error in " + std::string(rt_.dw.code[code].name) + ": " + e.what());
@@ -1459,25 +1487,8 @@ bool VM::enterCatch(Frame& f, const GMLError& e, size_t& pc) {
     env_.resize(h.env);
     f.self = h.self;
     f.other = h.other;
-    Value exception;
-    if (auto* t = dynamic_cast<const GMLThrow*>(&e)) {
-        exception = t->value;
-    } else {
-        // A runtime error: the struct GameMaker passes (message, longMessage, script, stacktrace).
-        std::string message = e.what();
-        if (size_t at = message.find(" @"); at != std::string::npos) message.resize(at);
-        std::string script = f.codeIndex >= 0 ? std::string(rt_.dw.code[f.codeIndex].name) : "";
-        exception = newStruct(f.self);
-        Instance* s = exception.obj()->inst;
-        memberSet(s, varIdForName("message"), Value(message));
-        memberSet(s, varIdForName("longMessage"), Value("ERROR in action number 1\n" + message));
-        memberSet(s, varIdForName("script"), Value(script));
-        Value trace = Value::newArray();
-        trace.writableArray()->rows.assign(1, {Value(script)});
-        memberSet(s, varIdForName("stacktrace"), trace);
-    }
     sizes_[sp_] = 16;
-    stack_[sp_++] = std::move(exception);
+    stack_[sp_++] = exceptionValue(e, f.codeIndex, f.self);
     pc = target;
     return true;
 }

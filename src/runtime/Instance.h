@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -62,6 +63,10 @@ public:
         for (auto& s : slots_)
             if (s.key != kEmpty) f(s.key, s.v);
     }
+    template <typename F> void forEach(F&& f) {
+        for (auto& s : slots_)
+            if (s.key != kEmpty) f(s.key, s.v);
+    }
     // In the order the variables were added.
     template <typename F> void forEachInOrder(F&& f) const {
         std::vector<const Slot*> used;
@@ -100,6 +105,10 @@ private:
     uint32_t next_ = 0;
 };
 
+// Sine and cosine of a direction in degrees, with the rounding of GameMaker's motion code.
+inline float dirCos(float deg) { return std::cos(deg * static_cast<float>(M_PI) / 180.0f); }
+inline float dirSin(float deg) { return std::sin(deg * static_cast<float>(M_PI) / 180.0f); }
+
 struct Instance {
     int32_t id = 0;
     int32_t object = -1;
@@ -108,24 +117,27 @@ struct Instance {
     bool visible = true, solid = false, persistent = false;
     bool mouseOver = false;  // the mouse was over it last step (Mouse Enter / Leave events)
 
-    double x = 0, y = 0, xprevious = 0, yprevious = 0, xstart = 0, ystart = 0;
-    double hspeed = 0, vspeed = 0, speed = 0, direction = 0;
-    double friction = 0, gravity = 0, gravityDirection = 270;
+    // GameMaker keeps the built-in variables in single precision: x = 0.1 reads back as
+    // 0.100000001490116.
+    float x = 0, y = 0, xprevious = 0, yprevious = 0, xstart = 0, ystart = 0;
+    float hspeed = 0, vspeed = 0, speed = 0, direction = 0;
+    float friction = 0, gravity = 0, gravityDirection = 270;
 
     int32_t sprite = -1, mask = -1;
-    double imageIndex = 0, imageSpeed = 1, imageXscale = 1, imageYscale = 1, imageAngle = 0, imageAlpha = 1;
+    float imageIndex = 0, imageSpeed = 1, imageXscale = 1, imageYscale = 1, imageAngle = 0, imageAlpha = 1;
     uint32_t imageBlend = 0xFFFFFF;
-    double depth = 0;
+    float depth = 0;
 
     double alarm[12] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
     int32_t pathIndex = -1;
-    double pathPosition = 0, pathPositionPrevious = 0, pathSpeed = 0, pathScale = 1, pathOrientation = 0;
+    bool pathUsed = false;  // path_index is a reference until the first path_start, then a plain number
+    float pathPosition = 0, pathPositionPrevious = 0, pathSpeed = 0, pathScale = 1, pathOrientation = 0;
     int32_t pathEndAction = 0;
-    double pathXStart = 0, pathYStart = 0;  // where the path's first point is placed (path_xstart)
+    float pathXStart = 0, pathYStart = 0;  // where the path's first point is placed (path_xstart)
 
     int32_t timelineIndex = -1;
-    double timelinePosition = 0, timelineSpeed = 1;
+    float timelinePosition = 0, timelineSpeed = 1;
     bool timelineRunning = false, timelineLoop = false;
 
     uint64_t createOrder = 0;  // for stable ordering
@@ -142,6 +154,7 @@ struct Instance {
     int32_t seqElement = -1;
     bool inSequence = false, seqControlled = false, drawnBySequence = true;
     bool wasOutside = false;   // edge-triggers the Outside Room event
+    struct PhysicsObject* physics = nullptr;  // its body (Physics.h); the world it is in owns it
     // Shared with the methods bound to this instance, so its use count tells whether any is left
     // when the instance goes (Runner::freeInstance).
     std::shared_ptr<char> methodToken;

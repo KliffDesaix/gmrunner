@@ -132,7 +132,7 @@ bool gTypedRefs = false;
 const char* const kRefKindNames[] = {
     "object", "sprite", "sound", "room", "path", "script", "font", "timeline", "shader", "sequence", "animcurve",
     "particle system", "tileset", "instance", "ds_list", "ds_map", "ds_grid", "ds_stack", "ds_queue", "ds_priority",
-    "buffer", "instance",
+    "buffer", "layer", "tilemap", "surface", "particle type", "particle emitter", "instance",
 };
 
 static std::string refString(RefKind kind, int32_t id) {

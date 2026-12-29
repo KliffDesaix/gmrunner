@@ -9,8 +9,8 @@ function gmt_nums(_v) {
     var _s = "";
     for (var _i = 0; _i < array_length(_v); _i++) {
         var _n = _v[_i];
-        if (is_numeric(_n) && abs(_n) < 0.0000005) _n = 0;  // no "-0.000000"
-        _s += (_i > 0 ? " " : "") + (is_numeric(_n) ? string_format(_n, 0, 6) : gmt_show(_n));
+        _n = is_numeric(_n) ? string_format(_n, 0, 6) : gmt_show(_n);
+        _s += (_i > 0 ? " " : "") + (_n == "-0.000000" ? "0.000000" : _n);
     }
     return _s;
 }

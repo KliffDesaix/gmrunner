@@ -155,6 +155,13 @@ GMFN(zip_unzip) {
     return Value(static_cast<double>(written));
 }
 
+GMFN(zip_unzip_async) {  // done at once; reports as an Async - Save/Load event
+    Value files = fn_zip_unzip(rt, self, other, argc, args);
+    int id = rt.nextAsyncId++;
+    rt.queueAsync(72, {{"id", Value(static_cast<double>(id))}, {"status", Value(files.num() < 0 ? -1.0 : 0.0)}});
+    return Value(static_cast<double>(id));
+}
+
 GMFN(directory_create) {
     makeDirs(rt.saveDir + "/" + rt.files->relative(S(0)));
     return Value();
@@ -484,7 +491,7 @@ void registerFileBuiltins(Runner& rt) {
     GMREG(file_bin_size); GMREG(file_bin_position); GMREG(file_bin_seek); GMREG(file_bin_read_byte);
     GMREG(file_bin_write_byte); GMREG(file_rename); GMREG(file_attributes);
     GMREG(file_exists); GMREG(file_delete); GMREG(directory_exists); GMREG(directory_create); GMREG(directory_destroy);
-    GMREG(zip_unzip);
+    GMREG(zip_unzip); GMREG(zip_unzip_async);
     GMREG(file_text_open_read); GMREG(file_text_open_write); GMREG(file_text_open_append); GMREG(file_text_close);
     GMREG(file_text_read_string); GMREG(file_text_read_real); GMREG(file_text_readln); GMREG(file_text_eof);
     GMREG(file_text_eoln); GMREG(file_text_write_string); GMREG(file_text_write_real); GMREG(file_text_writeln);

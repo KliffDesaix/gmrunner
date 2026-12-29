@@ -189,6 +189,7 @@ let licenseComponents = [
     LicenseComponent(name: "gmRunner", license: "GNU GPL version 3 or later", file: "GPL-3.0.txt"),
     LicenseComponent(name: "SDL2", license: "zlib License", file: "SDL2.txt"),
     LicenseComponent(name: "stb_image, stb_truetype, stb_vorbis", license: "MIT License or public domain", file: "stb.txt"),
+    LicenseComponent(name: "LiquidFun (Box2D)", license: "zlib License", file: "liquidfun.txt"),
     LicenseComponent(name: "Liberation Fonts", license: "SIL Open Font License 1.1", file: "liberation-fonts.txt"),
     LicenseComponent(name: "bzip2 (randomisation table)", license: "bzip2 License", file: "bzip2.txt"),
     LicenseComponent(name: "GameMaker HTML5 runner (YoYo Games)", license: "Apache License 2.0", file: "gamemaker-html5.txt"),

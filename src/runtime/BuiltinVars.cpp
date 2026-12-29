@@ -7,6 +7,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "Builtins.h"
 #include "Graphics.h"
 #include "Runner.h"
 
@@ -37,19 +38,14 @@ static int slot(int64_t index, int size) {
 
 static Value bboxValue(Runner& rt, Instance* self, int which) {
     Runner::BBox b = rt.bbox(self);
-    if (!b.valid) return Value(which == 0 || which == 1 ? self->x : self->y);
-    switch (which) {
-        case 0: return Value(static_cast<double>(std::lround(b.left)));
-        case 1: return Value(static_cast<double>(std::lround(b.right) - 1));
-        case 2: return Value(static_cast<double>(std::lround(b.top)));
-        default: return Value(static_cast<double>(std::lround(b.bottom) - 1));
-    }
+    return Value(which == 0 ? b.left : which == 1 ? b.right : which == 2 ? b.top : b.bottom);
 }
 
 Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value* args, int argc) {
     const DataWin& dw = rt.dw;
     const Sprite* spr = self->sprite >= 0 && static_cast<size_t>(self->sprite) < dw.sprites.size()
                             ? &dw.sprites[self->sprite] : nullptr;
+    if (id >= BV_phy_active && id <= BV_phy_speed_y) return getPhysicsVar(rt, self, id, index);
     int vi = slot(index, 8);
     switch (id) {
         case BV_x: return Value(self->x);
@@ -65,7 +61,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_friction: return Value(self->friction);
         case BV_gravity: return Value(self->gravity);
         case BV_gravity_direction: return Value(self->gravityDirection);
-        case BV_sprite_index: return Value(static_cast<double>(self->sprite));
+        case BV_sprite_index: return refV(RefKind::Sprite, self->sprite);
         case BV_image_index: return Value(self->imageIndex);
         case BV_image_speed: return Value(self->imageSpeed);
         case BV_image_xscale: return Value(self->imageXscale);
@@ -75,13 +71,13 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_image_blend: return Value(static_cast<double>(self->imageBlend));
         case BV_image_number: return Value(static_cast<double>(rt.imageNumber(self)));
         case BV_image_single: return Value(self->imageSpeed != 0 ? -1.0 : self->imageIndex);
-        case BV_mask_index: return Value(static_cast<double>(self->mask));
+        case BV_mask_index: return refV(RefKind::Sprite, self->mask);
         case BV_depth: return Value(self->depth);
-        case BV_visible: return Value::boolean(self->visible);
-        case BV_solid: return Value::boolean(self->solid);
-        case BV_persistent: return Value::boolean(self->persistent);
+        case BV_visible: return boolV(self->visible);
+        case BV_solid: return boolV(self->solid);
+        case BV_persistent: return boolV(self->persistent);
         case BV_id: return refV(RefKind::Instance, self->id);
-        case BV_object_index: return Value(static_cast<double>(self->object));
+        case BV_object_index: return refV(RefKind::Object, self->object);
         case BV_alarm: {
             int a = slot(index, 12);
             return Value(a < 0 ? -1.0 : self->alarm[a]);
@@ -94,18 +90,19 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_sprite_height: return Value(spr ? spr->height * self->imageYscale : 0.0);
         case BV_sprite_xoffset: return Value(spr ? spr->originX * self->imageXscale : 0.0);
         case BV_sprite_yoffset: return Value(spr ? spr->originY * self->imageYscale : 0.0);
-        case BV_path_index: return Value(static_cast<double>(self->pathIndex));
+        case BV_path_index:
+            return self->pathUsed ? Value(static_cast<double>(self->pathIndex)) : refV(RefKind::Path, self->pathIndex);
         case BV_path_position: return Value(self->pathPosition);
         case BV_path_positionprevious: return Value(self->pathPositionPrevious);
         case BV_path_speed: return Value(self->pathSpeed);
         case BV_path_scale: return Value(self->pathScale);
         case BV_path_orientation: return Value(self->pathOrientation);
         case BV_path_endaction: return Value(static_cast<double>(self->pathEndAction));
-        case BV_timeline_index: return Value(static_cast<double>(self->timelineIndex));
-        case BV_timeline_position: return Value(self->timelinePosition);
+        case BV_timeline_index: return refV(RefKind::Timeline, self->timelineIndex);
+        case BV_timeline_position: return Value(self->timelineIndex < 0 && self->timelinePosition == 0 ? -1.0 : self->timelinePosition);
         case BV_timeline_speed: return Value(self->timelineSpeed);
-        case BV_timeline_running: return Value::boolean(self->timelineRunning);
-        case BV_timeline_loop: return Value::boolean(self->timelineLoop);
+        case BV_timeline_running: return boolV(self->timelineRunning);
+        case BV_timeline_loop: return boolV(self->timelineLoop);
 
         case BV_argument: {
             if (index < 0) index = 0;
@@ -123,27 +120,27 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
             return args[n];
         }
 
-        case BV_room: return Value(static_cast<double>(rt.room));
+        case BV_room: return refV(RefKind::Room, rt.room);
         case BV_room_speed: return Value(rt.roomSpeed);
         case BV_room_width: return Value(rt.roomWidth);
         case BV_room_height: return Value(rt.roomHeight);
         case BV_room_caption: return Value(rt.roomCaption);
-        case BV_room_persistent: return Value::boolean(rt.roomPersistent);
-        case BV_room_first: return Value(dw.gen.roomOrder.empty() ? -1.0 : dw.gen.roomOrder.front());
-        case BV_room_last: return Value(dw.gen.roomOrder.empty() ? -1.0 : dw.gen.roomOrder.back());
+        case BV_room_persistent: return boolV(rt.roomPersistent);
+        case BV_room_first: return refV(RefKind::Room, dw.gen.roomOrder.empty() ? -1 : dw.gen.roomOrder.front());
+        case BV_room_last: return refV(RefKind::Room, dw.gen.roomOrder.empty() ? -1 : dw.gen.roomOrder.back());
         case BV_fps: return Value(rt.fps);
         case BV_fps_real: return Value(rt.fpsReal);
         case BV_current_time: return Value(std::floor(rt.currentTimeMs()));
         case BV_instance_count: {
             int n = 0;
-            for (Instance* i : rt.instances) n += Runner::live(i);
+            for (Instance* i : rt.instances) n += i->active;  // destroyed ones count until the step ends
             return Value(static_cast<double>(n));
         }
         case BV_instance_id: {
             int64_t n = 0;
             for (Instance* i : rt.instances)
-                if (Runner::live(i) && n++ == index) return Value(static_cast<double>(i->id));
-            return Value(-4.0);
+                if (i->active && n++ == index) return refV(RefKind::Instance, i->id);
+            return refV(RefKind::Instance, INST_NOONE);
         }
         case BV_mouse_x: case BV_mouse_y: {
             double rx, ry;
@@ -166,9 +163,9 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_keyboard_string: return Value(rt.input.keyboardString);
         case BV_background_color: case BV_background_colour: return Value(static_cast<double>(rt.bgColor));
         case BV_background_showcolor: case BV_background_showcolour: return Value::boolean(rt.bgShowColor);
-        case BV_view_enabled: return Value::boolean(rt.viewsEnabled);
+        case BV_view_enabled: return boolV(rt.viewsEnabled);
         case BV_view_current: return Value(static_cast<double>(rt.viewCurrent));
-        case BV_application_surface: return Value(static_cast<double>(rt.gfx->applicationSurface()));
+        case BV_application_surface: return refV(RefKind::Surface, rt.gfx->applicationSurface());
         case BV_working_directory: return Value(rt.saveDir + "/");
         case BV_program_directory: return Value(rt.gameDir + "/");
         case BV_temp_directory: return Value(rt.saveDir + "/temp/");
@@ -182,7 +179,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_delta_time: return Value(1000000.0 / (rt.roomSpeed > 0 ? rt.roomSpeed : 60));
         case BV_os_type: return Value(0.0);  // os_windows: the game was built for it
         case BV_os_device: return Value(0.0);
-        case BV_debug_mode: return Value::boolean(false);
+        case BV_debug_mode: return boolV(false);
         case BV_cursor_sprite: return Value(-1.0);
         case BV_error_occurred: return Value::boolean(false);
         case BV_error_last: return Value("");
@@ -196,18 +193,18 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_pointer_invalid: return Value::ptr(reinterpret_cast<void*>(-1));
         case BV_infinity: return Value(std::numeric_limits<double>::infinity());
         case BV_NaN: return Value(std::numeric_limits<double>::quiet_NaN());
-        case BV_layer: return Value(static_cast<double>(self->layer));
-        case BV_in_sequence: return Value::boolean(self->inSequence);
+        case BV_layer: return refV(RefKind::Layer, self->layer);
+        case BV_in_sequence: return boolV(self->inSequence);
         case BV_event_data: return Value(static_cast<double>(rt.eventData));
         case BV_sequence_instance: return sequenceInstanceStruct(rt, self->seqElement);
-        case BV_drawn_by_sequence: return Value::boolean(self->drawnBySequence);
+        case BV_drawn_by_sequence: return boolV(self->drawnBySequence);
         case BV_view_camera: {
             int v = slot(index, 8);
             return Value(v < 0 ? -1.0 : static_cast<double>(rt.views[v].camera));
         }
         case BV_view_surface_id: {
             int v = slot(index, 8);
-            return Value(v < 0 ? -1.0 : static_cast<double>(rt.views[v].surface));
+            return refV(RefKind::Surface, v < 0 ? -1 : rt.views[v].surface);
         }
         case BV_current_year: case BV_current_month: case BV_current_day: case BV_current_weekday:
         case BV_current_hour: case BV_current_minute: case BV_current_second: {
@@ -272,7 +269,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
             }
         }
         switch (id) {
-            case BV_view_visible: return Value::boolean(v.visible);
+            case BV_view_visible: return boolV(v.visible);
             case BV_view_xview: return Value(v.xview);
             case BV_view_yview: return Value(v.yview);
             case BV_view_wview: return Value(v.wview);
@@ -303,6 +300,7 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
     if (self->id == traced && (id == BV_visible || id == BV_sprite_index || id == BV_mask_index || id == BV_image_alpha))
         rt.log("[trace] %d.%s = %s in %s (step %llu)", self->id, builtinVarName(id), v.repr().c_str(),
                rt.vm.callStack().c_str(), static_cast<unsigned long long>(rt.stepCount));
+    if (id >= BV_phy_active && id <= BV_phy_speed_y) return setPhysicsVar(rt, self, id, v);
     int vi = slot(index, 8);
     switch (id) {
         case BV_x: self->x = d; return;

@@ -13,6 +13,7 @@
 #include "Audio.h"
 #include "Builtins.h"
 #include "Graphics.h"
+#include "Physics.h"
 #include "Sequences.h"
 #include "Stores.h"
 
@@ -20,38 +21,37 @@ namespace gm {
 
 static uint64_t eventKey(uint32_t type, uint32_t subtype) { return (static_cast<uint64_t>(type) << 32) | subtype; }
 
-// GameMaker's motion maths (YoYo's runner: Compute_Speed1/2, AddTo_Speed): sin/cos are cut to
-// 6 decimals, degrees use 0.0174532925, and results within 0.0001 of a whole number snap to it.
-// Matching this keeps long movements landing exactly where they do in GameMaker.
-static double clampFloat(double f) { return static_cast<double>(static_cast<int32_t>(f * 1000000.0)) / 1000000.0; }
-static double snapWhole(double v) { return std::fabs(v - std::round(v)) < 0.0001 ? std::round(v) : v; }
-static constexpr double kDegToRad = 0.0174532925;
+// GameMaker's motion maths, in single precision like the variables; results within 0.0001 of a
+// whole number snap to it. Matching this keeps long movements landing exactly where they do in
+// GameMaker.
+static float snapWhole(float v) { return std::fabs(v - std::round(v)) < 0.0001f ? std::round(v) : v; }
 
 void Instance::setHVSpeed(double h, double v) {
-    hspeed = h;
-    vspeed = v;
-    if (h == 0) {
-        if (v > 0) direction = 270;
-        else if (v < 0) direction = 90;
+    hspeed = static_cast<float>(h);
+    vspeed = static_cast<float>(v);
+    if (hspeed == 0) {
+        if (vspeed > 0) direction = 270;
+        else if (vspeed < 0) direction = 90;
     } else {
-        double dd = clampFloat(180.0 * std::atan2(v, h) / M_PI);
-        direction = dd <= 0 ? -dd : 360.0 - dd;
+        float dd = std::atan2(vspeed, hspeed) * 180.0f / static_cast<float>(M_PI);
+        direction = dd <= 0 ? -dd : 360.0f - dd;
     }
-    direction = std::fmod(snapWhole(direction), 360.0);
-    speed = snapWhole(std::sqrt(h * h + v * v));
+    direction = std::fmod(snapWhole(direction), 360.0f);
+    speed = snapWhole(std::sqrt(std::fma(hspeed, hspeed, vspeed * vspeed)));
 }
 
 void Instance::setSpeedDir(double s, double d) {
-    speed = s;
-    direction = std::fmod(d, 360.0);
+    speed = static_cast<float>(s);
+    direction = std::fmod(static_cast<float>(d), 360.0f);
     if (direction < 0) direction += 360;
-    hspeed = snapWhole(s * clampFloat(std::cos(direction * kDegToRad)));
-    vspeed = snapWhole(-s * clampFloat(std::sin(direction * kDegToRad)));
+    hspeed = snapWhole(speed * dirCos(direction));
+    vspeed = snapWhole(-speed * dirSin(direction));
 }
 
 void Instance::addSpeed(double dir, double amount) {
-    setHVSpeed(hspeed + amount * clampFloat(std::cos(dir * kDegToRad)),
-               vspeed - amount * clampFloat(std::sin(dir * kDegToRad)));
+    float d = static_cast<float>(dir), a = static_cast<float>(amount);
+    float h = a * dirCos(d), v = a * dirSin(d);
+    setHVSpeed(hspeed + h, vspeed - v);
 }
 
 static int32_t traceId() {
@@ -65,6 +65,7 @@ static int32_t traceId() {
 Runner::Runner(DataWin& d, Platform& p, std::string gd, std::string sd)
     : dw(d), platform(p), vm(*this), gameDir(std::move(gd)), saveDir(std::move(sd)), rng(static_cast<int32_t>(std::random_device{}())) {
     displayName = std::string(dw.gen.displayName);
+    if (displayName == "${project_name}") displayName = std::string(dw.gen.name);  // left for the runner to fill in
     // Writing to an array another variable shares: GameMaker before 2.3 copies it; 2.3+ copies only
     // with "enable copy on write" set, and then only arrays made in another function (setowner).
     ArrayOwnership::mode = !dw.gen.gms23                               ? ArrayCopy::WhenShared
@@ -88,6 +89,8 @@ Runner::Runner(DataWin& d, Platform& p, std::string gd, std::string sd)
 }
 
 Runner::~Runner() {
+    physics.reset();  // before the instances its bodies belong to
+    for (auto& [r, s] : savedRooms) s.physics.reset();
     for (Instance* i : instances) delete i;
     for (auto& [r, s] : savedRooms)
         for (Instance* i : s.instances) delete i;
@@ -243,6 +246,7 @@ Instance* Runner::createInstance(double x, double y, int32_t object, int32_t id,
     if (inst->id == traceId())
         log("[trace] create %d (%.*s) step %llu in %s", inst->id, int(o.name.size()), o.name.data(),
             (unsigned long long)stepCount, vm.currentCodeName().c_str());
+    if (physics && id < 0) physics->buildBody(inst);  // (loadRoom does it for the room's own, once they're set up)
     if (runCreate) {
         if (dw.gen.gms2) performEvent(inst, EV_PRECREATE, 0);
         if (!inst->destroyed) performEvent(inst, EV_CREATE, 0);
@@ -257,6 +261,10 @@ void Runner::destroyInstance(Instance* inst, bool runEvent) {
     inst->destroyed = true;
     if (runEvent) performEvent(inst, EV_DESTROY, 0);
     performEvent(inst, EV_CLEANUP, 0);
+    // Off its layer at once; its `layer` variable stays.
+    int32_t layer = inst->layer;
+    removeInstanceFromLayer(inst);
+    inst->layer = layer;
 }
 
 Instance* Runner::findById(int32_t id) {
@@ -326,12 +334,12 @@ void Runner::collectTargets(int32_t target, Instance* self, Instance* other, std
     }
 }
 
-// GameMaker's native runners visit an object's instances from the youngest to the oldest, children
+// GameMaker's native runners visit an object's instances (or all) from the youngest to the oldest, children
 // included (its HTML5 runner goes the other way). It shows when the block leaves state behind for
 // the next instance, such as a blend mode.
 void Runner::collectWithTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out) {
     collectTargets(target, self, other, out);
-    if (!dw.gen.gms2 || out.size() < 2 || target < 0) return;
+    if (!dw.gen.gms2 || out.size() < 2 || (target < 0 && target != INST_ALL)) return;
     auto younger = [](Instance* a, Instance* b) { return a->withOrder > b->withOrder; };
     std::reverse(out.begin(), out.end());
     if (!std::is_sorted(out.begin(), out.end(), younger)) std::sort(out.begin(), out.end(), younger);
@@ -443,6 +451,7 @@ void Runner::sweepDetached() {
 void Runner::freeInstance(Instance* inst) {
     if (inst->id == traceId()) log("[trace] free %d step %llu", inst->id, (unsigned long long)stepCount);
     removeInstanceFromLayer(inst);
+    if (inst->physics) inst->physics->world->destroyBody(inst);
     auto& list = byObject[inst->object];
     list.erase(std::remove(list.begin(), list.end(), inst), list.end());
     auto it = byId.find(inst->id);
@@ -522,6 +531,7 @@ void Runner::leaveRoom() {
             Layer* L = layerById(i->layer);
             i->persistLayer = L && !L->dynamic ? L->name : std::string();
             removeInstanceFromLayer(i);
+            if (i->physics) i->physics->world->destroyBody(i);
             keep.push_back(i);
             continue;
         }
@@ -542,7 +552,9 @@ void Runner::leaveRoom() {
         s.roomCameras = std::move(roomCameras);
         s.views = views;
         s.backgrounds = backgrounds;
+        s.physics = physics;
     }
+    physics.reset();
     if (!roomPersistent)
         for (int32_t c : roomCameras)
             if (c >= 0 && static_cast<size_t>(c) < cameras.size()) cameras[c].live = false;
@@ -590,8 +602,11 @@ void Runner::loadRoom(int32_t r, bool first) {
         roomCameras = saved->second.roomCameras;
         views = saved->second.views;
         backgrounds = saved->second.backgrounds;
+        physics = saved->second.physics;
         savedRooms.erase(saved);
         if (gfx) gfx->onRoomStart();
+        if (physics)
+            for (Instance* i : instances) physics->buildBody(i);  // the ones carried here
         for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_ROOM_START);
         prefetchRoomTextures();
         return;
@@ -722,6 +737,8 @@ void Runner::loadRoom(int32_t r, bool first) {
             e.index = L.bgFirstFrame;
             e.bgPlayback = L.bgAnimSpeed;
             e.bgPlaybackType = L.bgAnimSpeedType;
+            e.bgFromRoom = true;
+            e.name = lay.name;
             addLayerElement(lay, std::move(e));
         } else if (L.type == LayerType::Tiles) {
             LayerElement e;
@@ -730,6 +747,7 @@ void Runner::loadRoom(int32_t r, bool first) {
             e.tilesX = L.tilesX;
             e.tilesY = L.tilesY;
             e.tiles = L.tiles;
+            e.name = lay.name;
             addLayerElement(lay, std::move(e));
         }
         for (auto& sp : L.sprites) {
@@ -745,6 +763,7 @@ void Runner::loadRoom(int32_t r, bool first) {
             e.alpha = ((sp.color >> 24) & 0xFF) / 255.0;
             e.index = sp.frameIndex;
             e.speed = sp.animSpeed;
+            e.name = std::string(sp.name);
             addLayerElement(lay, std::move(e));
         }
         for (auto& sq : L.sequences) {  // as layer_sequence_create, with the asset's settings
@@ -756,6 +775,7 @@ void Runner::loadRoom(int32_t r, bool first) {
                 e->blend = sq.color & 0xFFFFFF;
                 e->alpha = ((sq.color >> 24) & 0xFF) / 255.0;
                 e->speed = sq.animSpeed;
+                e->name = std::string(sq.name);
             }
             sequences->setElementStart(id, sq.frameIndex, sq.animSpeed);
         }
@@ -763,17 +783,43 @@ void Runner::loadRoom(int32_t r, bool first) {
             if (!particles) break;
             int id = particles->instantiate(ps.system);
             if (ParticleSystem* sys = particles->system(id)) {
-                sys->x = ps.x;
-                sys->y = ps.y;
-                sys->xscale = ps.scaleX;
-                sys->yscale = ps.scaleY;
-                sys->angle = ps.rotation;
-                sys->color = ps.color & 0xFFFFFF;
-                sys->alpha = ((ps.color >> 24) & 0xFF) / 255.0;
-                sys->depth = L.depth;
-                sys->layer = lay.id;
                 sys->persistent = false;
+                putParticlesOnLayer(id, lay);
+                LayerElement* e = elementById(sys->element);
+                e->name = std::string(ps.name);
+                e->x = ps.x;
+                e->y = ps.y;
+                e->xscale = ps.scaleX;
+                e->yscale = ps.scaleY;
+                e->angle = ps.rotation;
+                e->blend = ps.color & 0xFFFFFF;
+                e->alpha = ((ps.color >> 24) & 0xFF) / 255.0;
             }
+        }
+        for (auto& tx : L.texts) {
+            LayerElement e;
+            e.type = ElementType::Text;
+            e.name = std::string(tx.name);
+            e.x = tx.x;
+            e.y = tx.y;
+            e.xscale = tx.scaleX;
+            e.yscale = tx.scaleY;
+            e.angle = tx.rotation;
+            e.blend = tx.color & 0xFFFFFF;
+            e.alpha = ((tx.color >> 24) & 0xFF) / 255.0;
+            e.text = std::make_shared<TextElement>();
+            e.text->text = std::string(tx.text);
+            e.text->font = tx.font;
+            e.text->originX = tx.originX;
+            e.text->originY = tx.originY;
+            e.text->halign = tx.align & 0xFF;
+            e.text->valign = tx.align >> 8 & 0xFF;
+            e.text->charSpacing = tx.charSpacing;
+            e.text->lineSpacing = tx.lineSpacing;
+            e.text->frameW = tx.frameW;
+            e.text->frameH = tx.frameH;
+            e.text->wrap = tx.wrap;
+            addLayerElement(lay, std::move(e));
         }
         for (auto& t : L.legacyTiles) {
             Tile tile;
@@ -797,6 +843,12 @@ void Runner::loadRoom(int32_t r, bool first) {
         if (lay.id >= nextLayerId) nextLayerId = lay.id + 1;
     }
     if (gfx) gfx->onRoomStart();
+
+    if (rm.physicsWorld) {
+        physics = std::make_shared<PhysicsWorld>(*this, rm.physicsPixToMetres);
+        physics->setGravity(rm.physicsGravityX, rm.physicsGravityY);
+        for (Instance* i : instances) physics->buildBody(i);  // carried here from the room before
+    }
 
     struct Created {
         Instance* inst;
@@ -823,6 +875,7 @@ void Runner::loadRoom(int32_t r, bool first) {
                 inst->layer = static_cast<int32_t>(lit->second->id);
             }
         }
+        if (physics) physics->buildBody(inst);
         created.push_back({inst, ri.creationCode, ri.preCreateCode});
     }
     // Room instances join their layers in each layer's own order; persistent instances carried
@@ -1159,8 +1212,8 @@ void Runner::doMotion() {
         if (!live(inst)) continue;
         // Friction moves speed towards 0 without crossing it; gravity adds along its direction.
         if (inst->friction != 0 && inst->speed != 0) {
-            double s = inst->speed;
-            double ns = s > 0 ? s - inst->friction : s + inst->friction;
+            float s = inst->speed;
+            float ns = s > 0 ? s - inst->friction : s + inst->friction;
             if ((s > 0 && ns < 0) || (s < 0 && ns > 0)) ns = 0;
             inst->setSpeedDir(ns, inst->direction);
         }
@@ -1280,16 +1333,26 @@ void Runner::doCollisions() {
                     if (inst2 == inst1 || !live(inst2) || newThisStep(inst2)) continue;
                     if (inst1->object == inst2->object && b < a) continue;  // same pair, other way round
                     if (!instancesCollide(inst1, inst1->x, inst1->y, inst2)) continue;
-                    if (inst1->solid || inst2->solid) {
+                    auto putBack = [&] {
                         for (Instance* i : {inst1, inst2}) {
                             i->x = i->xprevious;
                             i->y = i->yprevious;
                             i->pathPosition = i->pathPositionPrevious;
                         }
-                    }
+                    };
+                    if (inst1->solid || inst2->solid) putBack();
                     // Both events run even if the first destroys an instance (it's only marked).
                     collisionEvent(inst1, inst2);
                     collisionEvent(inst2, inst1);
+                    if (dw.gen.exactCollisions || !(inst1->solid || inst2->solid)) continue;
+                    // Games with rounded boxes then move both on (the events may have turned them),
+                    // and put them back if that didn't part them.
+                    for (Instance* i : {inst1, inst2}) adaptPath(i);
+                    for (Instance* i : {inst1, inst2}) {
+                        i->x += i->hspeed;
+                        i->y += i->vspeed;
+                    }
+                    if (instancesCollide(inst1, inst1->x, inst1->y, inst2)) putBack();
                 }
             }
         }
@@ -1346,6 +1409,7 @@ void Runner::updateViews() {
         if (!v.visible || v.camera < 0 || static_cast<size_t>(v.camera) >= cameras.size()) continue;
         if (std::find(updated.begin(), updated.end(), v.camera) != updated.end()) continue;
         updated.push_back(v.camera);
+        runCameraScript(cameras[v.camera].updateScript);
         Camera& c = cameras[v.camera];
         if (!c.live || c.object < 0) continue;
         Instance* t = c.object >= 100000 ? findById(c.object) : firstOf(c.object);
@@ -1434,10 +1498,12 @@ bool Runner::step() {
         if (changing()) return;
         for (Instance* i : snapshot()) performEvent(i, EV_STEP, STEP_NORMAL);
         if (changing()) return;
-        doMotion();
+        // A physics world moves the instances and tells which collide.
+        if (physics) physics->step(dw.gen.gms2 ? gameSpeed : roomSpeed);
+        else doMotion();
         doOutsideRoom();
         if (changing()) return;
-        doCollisions();
+        if (!physics) doCollisions();
         if (changing()) return;
         if (sequences) sequences->stepEvent(STEP_END);
         for (Instance* i : snapshot()) performEvent(i, EV_STEP, STEP_END);
@@ -1455,6 +1521,7 @@ bool Runner::step() {
         leaveRoom();
         for (Instance* i : instances) freeInstance(i);
         instances.clear();
+        for (auto& [r, s] : savedRooms) s.physics.reset();
         for (auto& [r, s] : savedRooms)
             for (Instance* i : s.instances) delete i;
         savedRooms.clear();
@@ -1566,7 +1633,10 @@ void Runner::queueAsync(uint32_t subtype, std::vector<std::pair<std::string, Val
 }
 
 void Runner::processAsync() {
+    if (networkUpdate) networkUpdate();
     if (asyncQueue.empty()) return;
+    std::vector<int32_t> buffers;
+    buffers.swap(temporaryBuffers);
     std::vector<AsyncEvent> events;
     events.swap(asyncQueue);
     for (AsyncEvent& e : events) {
@@ -1584,6 +1654,7 @@ void Runner::processAsync() {
         asyncLoad = saved;
         ds->maps.destroy(id);
     }
+    for (int32_t b : buffers) bufferDelete(b);
 }
 
 void Runner::runLayerScript(int32_t layerId, const Value& fn, uint32_t drawSubtype) {
@@ -1594,6 +1665,12 @@ void Runner::runLayerScript(int32_t layerId, const Value& fn, uint32_t drawSubty
     Value f = fn;
     vm.callValue(f, &layerScriptSelf, &layerScriptSelf, 0, nullptr);
     ctx = saved;
+}
+
+void Runner::runCameraScript(const Value& fn) {
+    if (fn.isUndefined()) return;
+    Value f = fn;  // the script may replace it
+    vm.callValue(f, &layerScriptSelf, &layerScriptSelf, 0, nullptr);
 }
 
 Layer* Runner::layerById(int32_t id) {
@@ -1611,9 +1688,11 @@ Layer* Runner::layerByName(const std::string& name) {
         return true;
     };
     if (name.empty()) return nullptr;
+    // The layers are kept by depth: with two of one name it is the one in front.
+    Layer* found = nullptr;
     for (auto& l : layers)
-        if (same(l.name, name)) return &l;
-    return nullptr;
+        if (same(l.name, name) && (!found || l.depth < found->depth)) found = &l;
+    return found;
 }
 
 Layer* Runner::layerFromValue(const Value& v) {
@@ -1654,8 +1733,32 @@ void Runner::removeLayerElement(int32_t id, bool destroyInstances) {
         }
     } else if (e->type == ElementType::Sequence && sequences) {
         sequences->elementRemoved(id);
+    } else if (e->type == ElementType::ParticleSystem && particles) {
+        particles->destroy(e->instance);
     }
     layerElements.erase(id);
+}
+
+// Takes a particle system off its layer and puts it on L.
+void Runner::putParticlesOnLayer(int system, Layer& L) {
+    takeParticlesOffLayer(system);
+    ParticleSystem* s = particles->system(system);
+    if (!s) return;
+    LayerElement e;
+    e.type = ElementType::ParticleSystem;
+    e.instance = system;
+    s->depth = L.depth;
+    s->layer = L.id;
+    s->element = addLayerElement(L, std::move(e));
+}
+
+void Runner::takeParticlesOffLayer(int system) {
+    ParticleSystem* s = particles->system(system);
+    if (!s || s->element < 0) return;
+    if (Layer* L = layerById(s->layer))
+        L->elements.erase(std::remove(L->elements.begin(), L->elements.end(), s->element), L->elements.end());
+    layerElements.erase(s->element);
+    s->element = s->layer = -1;
 }
 
 void Runner::addInstanceToLayer(Instance* inst, Layer& L) {
@@ -1717,6 +1820,11 @@ void Runner::updateLayers() {
                        static_cast<size_t>(e->sprite) < dw.sprites.size()) {
                 const Sprite& sp = dw.sprites[e->sprite];
                 e->index += sp.playbackSpeedType == 1 ? e->speed * sp.playbackSpeed : e->speed * sp.playbackSpeed / fps;
+            } else if (e->type == ElementType::Tilemap && e->tileset >= 0 &&
+                       static_cast<size_t>(e->tileset) < dw.backgrounds.size()) {
+                const Background& ts = dw.backgrounds[e->tileset];
+                if (ts.frameTime > 0 && ts.framesPerTile > 0)
+                    e->tileFrame = std::fmod(e->tileFrame + 1000000.0 / fps / ts.frameTime, ts.framesPerTile);
             }
         }
     }

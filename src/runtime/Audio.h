@@ -74,6 +74,11 @@ public:
     int createStream(const std::string& path);  // audio_create_stream
     int createPcmSound(std::vector<int16_t> pcm, int channels, int rate);  // decoded audio (a video's track)
     void destroyStream(int sound);
+    // audio_create_play_queue: a sound of pieces added while it plays; silent while there are none.
+    int createQueue(int channels, int rate, int format);
+    int queueFormat(int sound);  // the buffer type of its samples
+    void queueAdd(int sound, int buffer, std::vector<int16_t> pcm);
+    int voiceSound(int voice);  // the sound a playing voice was made from, or -1
     std::string streamName(int sound) const;
     int soundGroup(int sound) const;
     int syncCreate(bool loop);
@@ -82,6 +87,7 @@ public:
     void syncStop(int group);
     void syncPause(int group, bool paused);
     bool syncPlaying(int group);
+    bool syncPaused(int group);
     double syncPosition(int group);
     void syncDestroy(int group);
     void stop(int idOrSound);
@@ -103,12 +109,14 @@ public:
 
     struct Source;
     struct Voice;
+    struct PlayQueue;
 
 private:
     struct Asset {
         bool tried = false;      // data loaded (or failed); reset when idle music is released
         bool configured = false; // gain/pitch initialised from the sound's defaults
         bool streamed = false;
+        std::shared_ptr<PlayQueue> queue;
         std::shared_ptr<std::vector<int16_t>> pcm;  // converted samples (8-bit / float WAVs)
         const uint8_t* pcmBytes = nullptr;           // 16-bit WAV data used in place from data.win
         size_t pcmSamples = 0;

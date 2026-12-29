@@ -111,6 +111,7 @@ public:
     bool truth(const Value& v);
     Instance* targetOf(const Value& v, Instance* self, Instance* other);
     Value newStruct(Instance* creator);
+    Value exceptionValue(const std::exception& e, int32_t code, Instance* self);
     Instance* staticScope(int32_t code);  // the static scope of a function (by code entry)
     int32_t staticOwner(const Instance* scope) const;  // the code entry whose static scope this is, or -1
     int32_t currentCode() const { return frames_.empty() ? -1 : frames_.back()->codeIndex; }

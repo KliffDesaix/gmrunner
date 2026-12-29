@@ -19,14 +19,14 @@ static double subimg(Instance* self, double s) { return s < 0 && self ? self->im
 
 // ---- state
 GMFN(draw_set_font) { G.font = I(0); return Value(); }
-GMFN(draw_get_font) { return Value(static_cast<double>(G.font)); }
+GMFN(draw_get_font) { return refV(RefKind::Font, G.font); }
 GMFN(draw_set_color) { G.color = C(0); return Value(); }
 GMFN(draw_get_color) { return Value(static_cast<double>(G.color)); }
 GMFN(draw_set_alpha) { G.alpha = std::clamp(D(0), 0.0, 1.0); return Value(); }
 GMFN(draw_get_alpha) { return Value(G.alpha); }
 GMFN(draw_set_halign) { G.halign = I(0); return Value(); }
 GMFN(draw_set_valign) { G.valign = I(0); return Value(); }
-GMFN(draw_set_circle_precision) { G.circlePrecision = I(0); return Value(); }
+GMFN(draw_set_circle_precision) { G.circlePrecision = std::clamp(I(0) & ~3, 4, 64); return Value(); }
 GMFN(draw_set_blend_mode) { G.setBlendMode(I(0)); return Value(); }
 GMFN(draw_set_blend_mode_ext) { G.setBlendModeExt(I(0), I(1)); return Value(); }
 GMFN(draw_enable_alphablend) { G.setAlphaBlend(B(0)); return Value(); }
@@ -117,12 +117,14 @@ GMFN(draw_text_ext_transformed) {
                G.alpha);
     return Value();
 }
+// The alpha of coloured text is rounded to a byte where others are cut off.
+static double textAlpha(double a) { return (std::floor(a * 255 + 0.5) + 0.25) / 255; }
 GMFN(draw_text_color) {
-    G.drawText(D(0), D(1), ARG(2).toString(), -1, -1, 1, 1, 0, C(3), C(4), C(5), C(6), D(7));
+    G.drawText(D(0), D(1), ARG(2).toString(), -1, -1, 1, 1, 0, C(3), C(4), C(5), C(6), textAlpha(D(7)));
     return Value();
 }
 GMFN(draw_text_ext_color) {
-    G.drawText(D(0), D(1), ARG(2).toString(), D(3), D(4), 1, 1, 0, C(5), C(6), C(7), C(8), D(9));
+    G.drawText(D(0), D(1), ARG(2).toString(), D(3), D(4), 1, 1, 0, C(5), C(6), C(7), C(8), textAlpha(D(9)));
     return Value();
 }
 GMFN(string_width) { return Value(G.stringWidth(ARG(0).toString())); }
@@ -217,24 +219,14 @@ GMFN(draw_ellipse_color) { G.drawEllipse(D(0), D(1), D(2), D(3), B(6), C(4), C(5
 GMFN(draw_point) { G.drawPoint(D(0), D(1), G.color, G.alpha); return Value(); }
 GMFN(draw_point_color) { G.drawPoint(D(0), D(1), C(2), G.alpha); return Value(); }
 GMFN(draw_triangle) {
-    if (B(6)) {
-        G.drawLine(D(0), D(1), D(2), D(3), 1, G.color, G.color, G.alpha);
-        G.drawLine(D(2), D(3), D(4), D(5), 1, G.color, G.color, G.alpha);
-        G.drawLine(D(4), D(5), D(0), D(1), 1, G.color, G.color, G.alpha);
-    } else {
-        G.primitiveBegin(4);
-        G.primitiveVertex(D(0), D(1), G.color, G.alpha);
-        G.primitiveVertex(D(2), D(3), G.color, G.alpha);
-        G.primitiveVertex(D(4), D(5), G.color, G.alpha);
-        G.primitiveEnd();
-    }
+    G.drawTriangle({D(0), D(1), D(2), D(3), D(4), D(5)}, B(6), G.color, G.color, G.color, G.alpha);
     return Value();
 }
 static uint32_t mixColor(uint32_t a, uint32_t b, double t) {
     uint32_t out = 0;
     for (int sh = 0; sh < 24; sh += 8) {
         double ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
-        out |= (static_cast<uint32_t>(ca + (cb - ca) * t) & 0xFF) << sh;
+        out |= (static_cast<uint32_t>(std::lround(ca + (cb - ca) * t)) & 0xFF) << sh;
     }
     return out;
 }
@@ -285,7 +277,7 @@ GMFN(draw_clear) { G.drawClear(C(0), 1); return Value(); }
 GMFN(draw_clear_alpha) { G.drawClear(C(0), D(1)); return Value(); }
 
 // ---- surfaces
-GMFN(surface_create) { return Value(static_cast<double>(G.surfaceCreate(I(0), I(1)))); }
+GMFN(surface_create) { return refV(RefKind::Surface, G.surfaceCreate(I(0), I(1), argc > 2 ? I(2) : Renderer::RGBA8)); }
 GMFN(surface_free) { G.surfaceFree(I(0)); return Value(); }
 GMFN(surface_exists) { return boolV(G.surfaceExists(I(0))); }
 GMFN(surface_get_width) { return Value(static_cast<double>(G.surfaceWidth(I(0)))); }
@@ -314,7 +306,7 @@ GMFN(draw_surface_general) {  // (id, left, top, w, h, x, y, xscale, yscale, rot
     return Value();
 }
 GMFN(surface_copy_part) { G.surfaceCopyPart(I(0), D(1), D(2), I(3), D(4), D(5), D(6), D(7)); return Value(); }
-GMFN(surface_get_target) { return Value(static_cast<double>(G.surfaceGetTarget())); }
+GMFN(surface_get_target) { return refV(RefKind::Surface, G.surfaceGetTarget()); }
 GMFN(application_surface_draw_enable) { G.appSurfaceAutoDraw = B(0); return Value(); }
 GMFN(application_surface_enable) { G.appSurfaceEnabled = B(0); return Value(); }
 GMFN(application_surface_is_enabled) { return boolV(G.appSurfaceEnabled); }
@@ -437,8 +429,15 @@ GMFN(window_set_size) {
     rt.platform.setWindowSize(I(0), I(1));
     return Value();
 }
-GMFN(window_set_caption) { rt.platform.setWindowCaption(S(0)); return Value(); }
-GMFN(window_get_caption) { return Value(rt.roomCaption); }
+static std::string g_caption;  // as set; before that the game's name
+GMFN(window_set_caption) {
+    g_caption = S(0);
+    rt.platform.setWindowCaption(g_caption);
+    return Value();
+}
+GMFN(window_get_caption) {
+    return Value(!rt.dw.gen.gms2 ? rt.roomCaption : !g_caption.empty() ? g_caption : std::string(rt.displayName));
+}
 GMFN(window_mouse_get_x) { return Value(rt.input.mouseX); }
 GMFN(window_mouse_get_y) { return Value(rt.input.mouseY); }
 GMFN(window_has_focus) { return boolV(rt.platform.hasFocus()); }
@@ -479,7 +478,7 @@ GMFN(layer_set_target_room) {
     return Value();
 }
 GMFN(layer_reset_target_room) { GM_UNUSED_FN_ARGS; gLayerTargetRoom = -1; return Value(); }
-GMFN(layer_get_target_room) { return Value(static_cast<double>(gLayerTargetRoom >= 0 ? gLayerTargetRoom : rt.room)); }
+GMFN(layer_get_target_room) { return Value(static_cast<double>(gLayerTargetRoom)); }  // -1: the current room
 // gpu_set_sprite_cull: recorded (sprites outside the view are cheap to draw anyway).
 bool gSpriteCull = true;
 GMFN(gpu_set_sprite_cull) { gSpriteCull = B(0); return Value(); }
@@ -587,14 +586,6 @@ void registerDrawBuiltins(Runner& rt) {
         rt.vm.registerBuiltin(n, fn_noop);
     for (const char* n : {"dbg_view", "dbg_section"}) rt.vm.registerBuiltin(n, fn_dbg_handle);
     GMREG(window_get_visible_rects);
-    // Networking: there is no network access, so sockets can't be created or connected and
-    // nothing is sent (negative results are GameMaker's failure values).
-    for (const char* n : {"network_create_socket", "network_create_socket_ext", "network_create_server",
-                          "network_create_server_raw", "network_connect", "network_connect_raw",
-                          "network_connect_async", "network_connect_raw_async", "network_send_packet",
-                          "network_send_raw", "network_send_udp", "network_send_udp_raw", "network_send_broadcast"})
-        rt.vm.registerBuiltin(n, fn_minus_one);
-    rt.vm.registerBuiltin("network_destroy", fn_noop);
     // Switch save data / accounts: succeed with nothing to do (saves already go to the save folder)
     for (const char* n : {"switch_save_data_mount", "switch_save_data_unmount", "switch_save_data_commit",
                           "switch_controller_support_show", "switch_accounts_select_account",

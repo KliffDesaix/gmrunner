@@ -578,6 +578,9 @@ void registerAllBuiltins(Runner& rt) {
     registerDateBuiltins(rt);
     registerVideoBuiltins(rt);
     registerExtensionEmulation(rt);
+    registerNetworkBuiltins(rt);
+    registerPhysicsBuiltins(rt);
+    registerSettingsBuiltins(rt);  // replaces some that did nothing
     registerGms2Builtins(rt);  // last: overrides some 1.4 versions (script_execute)
     for (const auto& f : rt.dw.extensionFunctions)
         if (!rt.vm.hasBuiltin(f.name))

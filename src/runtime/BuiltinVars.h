@@ -45,7 +45,14 @@ struct Instance;
     X(undefined) X(pointer_null) X(pointer_invalid) X(infinity) X(NaN) X(view_camera) X(view_surface_id) X(layer) X(game_save_id)          \
     X(current_year) X(current_month) X(current_day) X(current_weekday) X(current_hour)                  \
     X(current_minute) X(current_second) X(image_speed_fps) X(audio_bus_main) X(event_type) X(event_number) X(event_object) \
-    X(in_sequence) X(sequence_instance) X(drawn_by_sequence) X(event_data)
+    X(in_sequence) X(sequence_instance) X(drawn_by_sequence) X(event_data)                            \
+    /* physics: phy_active to phy_speed_y (getPhysicsVar) */                                          \
+    X(phy_active) X(phy_angular_damping) X(phy_angular_velocity) X(phy_bullet) X(phy_col_normal_x)    \
+    X(phy_col_normal_y) X(phy_collision_points) X(phy_collision_x) X(phy_collision_y) X(phy_com_x)    \
+    X(phy_com_y) X(phy_dynamic) X(phy_fixed_rotation) X(phy_inertia) X(phy_kinematic)                 \
+    X(phy_linear_damping) X(phy_linear_velocity_x) X(phy_linear_velocity_y) X(phy_mass)               \
+    X(phy_position_x) X(phy_position_y) X(phy_position_xprevious) X(phy_position_yprevious)           \
+    X(phy_rotation) X(phy_sleeping) X(phy_speed) X(phy_speed_x) X(phy_speed_y)
 
 enum BuiltinVar : int16_t {
 #define GM_ENUM(n) BV_##n,
@@ -60,6 +67,8 @@ const char* builtinVarName(int16_t id);
 // Built-ins that are arrays (alarm, view_*, background_*) take an index; others ignore it.
 Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value* args, int argc);
 Value audioMainBus(Runner& rt);  // AudioInputLib
+Value getPhysicsVar(Runner& rt, Instance* self, int16_t id, int64_t index);  // PhysicsVars
+void setPhysicsVar(Runner& rt, Instance* self, int16_t id, const Value& value);
 Value sequenceInstanceStruct(Runner& rt, int32_t element);  // SequenceLib (undefined if none)
 void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value v, Value* args, int argc);
 

@@ -20,6 +20,17 @@ namespace gm {
 // ---------------------------------------------------------------------------------------------
 // Sources: sequential readers producing interleaved float frames.
 
+struct Audio::PlayQueue {
+    struct Piece {
+        int buffer;
+        std::vector<int16_t> pcm;
+        size_t at = 0;
+    };
+    std::deque<Piece> pieces;
+    std::vector<int> played;  // buffers finished since the last step
+    int channels = 1, rate = kRate, format = 2;
+};
+
 struct Audio::Source {
     virtual ~Source() = default;
     int channels = 1, rate = Audio::kRate;
@@ -49,6 +60,22 @@ struct PcmSource : Audio::Source {
         return n;
     }
     void seek(int64_t f) override { pos = std::max<int64_t>(0, std::min<int64_t>(f, length)); }
+};
+
+struct QueueSource : Audio::Source {
+    std::shared_ptr<Audio::PlayQueue> queue;
+    int read(float* out, int frames) override {
+        std::fill(out, out + static_cast<size_t>(frames) * channels, 0.f);
+        for (int i = 0; i < frames * channels && !queue->pieces.empty();) {
+            Audio::PlayQueue::Piece& p = queue->pieces.front();
+            for (; i < frames * channels && p.at < p.pcm.size(); i++) out[i] = p.pcm[p.at++] / 32768.f;
+            if (p.at < p.pcm.size()) break;
+            queue->played.push_back(p.buffer);
+            queue->pieces.pop_front();
+        }
+        return frames;
+    }
+    void seek(int64_t) override {}
 };
 
 struct VorbisSource : Audio::Source {
@@ -330,6 +357,13 @@ std::shared_ptr<std::vector<uint8_t>> Audio::groupBlob(int group, int index) {
 std::unique_ptr<Audio::Source> Audio::openSource(int sound) {
     Asset* a = asset(sound);
     if (!a) return nullptr;
+    if (a->queue) {
+        auto s = std::make_unique<QueueSource>();
+        s->queue = a->queue;
+        s->channels = a->queue->channels;
+        s->rate = a->queue->rate;
+        return s;
+    }
     if (a->pcmBytes) {
         auto s = std::make_unique<PcmSource>();
         s->owned = a->pcm;
@@ -375,6 +409,12 @@ void Audio::mix(float* out, int frames) {
     }
 }
 
+// Async - Audio Playback (74), once for each buffer of a queue that has been played (or won't be).
+static void bufferPlayed(Runner& rt, int queue, int buffer, bool shutdown) {
+    rt.queueAsync(74, {{"queue_id", Value(static_cast<double>(queue))}, {"buffer_id", Value(static_cast<double>(buffer))},
+                       {"queue_shutdown", Value(shutdown ? 1.0 : 0.0)}});
+}
+
 void Audio::update() {
     if (beforeUpdate) beforeUpdate();
     std::lock_guard<std::mutex> lock(mu_);
@@ -388,6 +428,10 @@ void Audio::update() {
     for (auto& [id, g] : groups_) approach(g.gain, g.target, g.step);
     for (auto& v : voices_) updateSpatial(*v);
     for (auto& a : assets_) {
+        if (a.queue) {
+            for (int b : a.queue->played) bufferPlayed(rt_, static_cast<int>(&a - assets_.data()), b, false);
+            a.queue->played.clear();
+        }
         approach(a.gain, a.gainTarget, a.gainStep);
         // Free large streamed files (music) once no voice uses them; small ones stay cached.
         if (a.file && a.file.use_count() == 1 && a.file->size() > (512u << 10)) {
@@ -659,7 +703,44 @@ int Audio::createPcmSound(std::vector<int16_t> pcm, int channels, int rate) {
     return static_cast<int>(assets_.size() - 1);
 }
 
+int Audio::createQueue(int channels, int rate, int format) {
+    int s = createPcmSound({}, channels, rate);
+    if (s < 0) return s;
+    std::lock_guard<std::mutex> lock(mu_);
+    auto q = std::make_shared<PlayQueue>();
+    q->channels = channels;
+    q->rate = rate;
+    q->format = format;
+    assets_[s].queue = q;
+    return s;
+}
+
+int Audio::queueFormat(int sound) {
+    bool known = sound >= 0 && static_cast<size_t>(sound) < assets_.size() && assets_[sound].queue;
+    return known ? assets_[sound].queue->format : 2;
+}
+
+void Audio::queueAdd(int sound, int buffer, std::vector<int16_t> pcm) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (sound >= 0 && static_cast<size_t>(sound) < assets_.size() && assets_[sound].queue)
+        assets_[sound].queue->pieces.push_back({buffer, std::move(pcm)});
+}
+
+int Audio::voiceSound(int id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Voice* v = voice(id);
+    return v && !v->finished ? v->sound : -1;
+}
+
 void Audio::destroyStream(int sound) {
+    if (sound >= 0 && static_cast<size_t>(sound) < assets_.size() && assets_[sound].queue) {
+        stop(sound);
+        std::lock_guard<std::mutex> lock(mu_);
+        std::shared_ptr<PlayQueue> q = std::move(assets_[sound].queue);
+        for (int b : q->played) bufferPlayed(rt_, sound, b, true);
+        for (auto& p : q->pieces) bufferPlayed(rt_, sound, p.buffer, true);
+        return;
+    }
     if (static_cast<size_t>(sound) < rt_.dw.sounds.size() || static_cast<size_t>(sound) >= assets_.size()) return;
     stop(sound);
     std::lock_guard<std::mutex> lock(mu_);
@@ -813,6 +894,13 @@ void Audio::syncStop(int group) {
 void Audio::syncPause(int group, bool paused) {
     if (group < 0 || static_cast<size_t>(group) >= syncs_.size()) return;
     for (int id : syncs_[group].voices) pause(id, paused);
+}
+
+bool Audio::syncPaused(int group) {
+    if (group < 0 || static_cast<size_t>(group) >= syncs_.size()) return false;
+    for (int id : syncs_[group].voices)
+        if (isPaused(id)) return true;
+    return false;
 }
 
 bool Audio::syncPlaying(int group) {

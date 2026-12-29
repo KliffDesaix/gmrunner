@@ -27,6 +27,7 @@ struct Buffer {
     size_t pos = 0;
     int type = BUF_FIXED;
     int align = 1;
+    size_t used = 0;  // how far it has been written
 };
 std::vector<std::unique_ptr<Buffer>> g_buffers;
 
@@ -119,6 +120,7 @@ bool writeTyped(Buffer& b, size_t& pos, int type, const Value& v) {
         std::memcpy(b.data.data() + pos, s.data(), s.size());
         if (type == T_STRING) b.data[pos + s.size()] = 0;
         pos += n;
+        b.used = std::max(b.used, pos);
         return true;
     }
     size_t n = sizeOf(type);
@@ -137,6 +139,7 @@ bool writeTyped(Buffer& b, size_t& pos, int type, const Value& v) {
         case T_U64: { uint64_t x = static_cast<uint64_t>(i); std::memcpy(p, &x, 8); break; }
     }
     pos += n;
+    b.used = std::max(b.used, pos);
     return true;
 }
 
@@ -203,14 +206,6 @@ std::vector<uint8_t> base64Decode(const std::string& s) {
     return out;
 }
 
-uint32_t crc32(const uint8_t* p, size_t n) {
-    uint32_t c = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; i++) {
-        c ^= p[i];
-        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
-    }
-    return c;  // without the usual last inversion, as GameMaker's
-}
 
 // Clamps [offset, offset + size) to the buffer.
 void clampRange(const Buffer& b, long& off, long& size) {
@@ -239,6 +234,9 @@ int bufferCreateWith(std::vector<uint8_t> data, int type, int align) {
     b->type = type;
     b->align = std::max(1, align);
     return addBuffer(std::move(b));
+}
+void bufferDelete(int id) {
+    if (buf(id)) g_buffers[id].reset();
 }
 
 GMFN(buffer_create) {
@@ -275,6 +273,7 @@ GMFN(buffer_resize) {
     if (Buffer* b = named(rt, ARG(0))) {
         b->data.resize(static_cast<size_t>(std::max(0, I(1))));
         if (b->pos > b->data.size()) b->pos = 0;
+        b->used = std::min(b->used, b->data.size());
     }
     return Value();
 }
@@ -396,6 +395,46 @@ static Value asyncDone(Runner& rt, bool ok) {
     rt.queueAsync(72, {{"id", Value(static_cast<double>(id))}, {"status", Value::boolean(ok)}});
     return Value(static_cast<double>(id));
 }
+// buffer_copy_stride(src, offset, size, stride, count, dest, offset, stride): count pieces of size bytes.
+GMFN(buffer_copy_stride) {
+    Buffer *from = named(rt, ARG(0)), *to = named(rt, ARG(5));
+    if (!from || !to) return Value();
+    long at = I(1), size = I(2), stride = I(3), count = I(4), dest = I(6), destStride = I(7);
+    if (size < 0 || count < 0 || from == to) {
+        rt.vm.error(from == to ? "Source and Destination buffers can't be the same"
+                               : size < 0 ? "Size cannot be a negative number" : "Count cannot be a negative number");
+        return Value();
+    }
+    if (size == 0 || count == 0) return Value();
+    auto wrap = [](const Buffer& b, long i) {
+        long n = static_cast<long>(b.data.size());
+        return n ? ((i % n) + n) % n : 0;
+    };
+    if (at < 0) at = wrap(*from, at);
+    if (dest < 0) dest = wrap(*to, dest);
+    long end = std::max(dest, dest + destStride * (count - 1)) + size;
+    if (to->type == BUF_GROW && static_cast<long>(to->data.size()) < end) to->data.resize(static_cast<size_t>(end));
+    for (long i = 0; i < count; i++, at += stride, dest += destStride)
+        for (long j = 0; j < size; j++) {
+            long a = at + j, b = dest + j;
+            if (a < 0 || a >= static_cast<long>(from->data.size())) {
+                if (from->type != BUF_WRAP) return Value();
+                a = wrap(*from, a);
+            }
+            if (b < 0 || b >= static_cast<long>(to->data.size())) {
+                if (to->type != BUF_WRAP) return Value();
+                b = wrap(*to, b);
+            }
+            to->data[static_cast<size_t>(b)] = from->data[static_cast<size_t>(a)];
+            to->used = std::max(to->used, static_cast<size_t>(b) + 1);
+        }
+    return Value();
+}
+GMFN(buffer_get_used_size) { Buffer* b = named(rt, ARG(0)); return Value(b ? static_cast<double>(b->used) : 0.0); }
+GMFN(buffer_set_used_size) {
+    if (Buffer* b = named(rt, ARG(0))) b->used = static_cast<size_t>(std::clamp<long>(I(1), 0, static_cast<long>(b->data.size())));
+    return Value();
+}
 GMFN(buffer_save_async) {  // (buffer, filename, offset, size)
     Buffer* b = named(rt, ARG(0));
     bool ok = false;
@@ -481,7 +520,8 @@ GMFN(buffer_crc32) {
     if (!b) return Value(0.0);
     long off = I(1), size = I(2);
     clampRange(*b, off, size);
-    return Value(static_cast<double>(crc32(b->data.data() + off, static_cast<size_t>(size))));
+    return Value(static_cast<double>(~crc32(  // without the usual last inversion, as GameMaker's
+        b->data.data() + off, static_cast<size_t>(size))));
 }
 static Value bufferHash(Runner& rt, Value* args, int argc, bool sha) {
     Buffer* b = named(rt, ARG(0));
@@ -522,7 +562,8 @@ void registerBufferBuiltins(Runner& rt) {
     GMREG(buffer_seek); GMREG(buffer_resize); GMREG(buffer_write); GMREG(buffer_read); GMREG(buffer_poke);
     GMREG(buffer_peek); GMREG(buffer_fill); GMREG(buffer_copy); GMREG(buffer_load); GMREG(buffer_load_ext);
     GMREG(buffer_load_partial); GMREG(buffer_save); GMREG(buffer_save_ext); GMREG(base64_encode); GMREG(base64_decode); GMREG(buffer_base64_encode);
-    GMREG(buffer_base64_decode); GMREG(buffer_base64_decode_ext); GMREG(buffer_crc32); GMREG(buffer_save_async); GMREG(buffer_load_async); GMREG(buffer_async_group_begin);
+    GMREG(buffer_base64_decode); GMREG(buffer_base64_decode_ext); GMREG(buffer_crc32); GMREG(buffer_save_async); GMREG(buffer_load_async);
+    GMREG(buffer_copy_stride); GMREG(buffer_get_used_size); GMREG(buffer_set_used_size); GMREG(buffer_async_group_begin);
     GMREG(buffer_async_group_end); GMREG(buffer_async_group_option); GMREG(buffer_get_address); GMREG(buffer_md5); GMREG(buffer_sha1); GMREG(buffer_compress);
     GMREG(buffer_decompress);
 }

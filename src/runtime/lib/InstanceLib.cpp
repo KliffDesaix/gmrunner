@@ -6,12 +6,14 @@
 
 #include "runtime/Builtins.h"
 #include "runtime/Graphics.h"
+#include "runtime/Physics.h"
+#include "runtime/Stores.h"
 
 namespace gm {
 
 static constexpr double kNoone = -4;
 
-static Value idOf(Instance* i) { return Value(i ? static_cast<double>(i->id) : kNoone); }
+static Value idOf(Instance* i) { return i ? refV(RefKind::Instance, i->id) : Value(kNoone); }
 
 // Iterates instances matching a GML object/instance argument (object index, instance id or all).
 template <typename F> static void eachTarget(Runner& rt, Instance* self, Instance* other, int target, F&& f) {
@@ -26,7 +28,7 @@ GMFN(instance_create) {
     Instance* inst = rt.createInstance(D(0), D(1), I(2), -1, false);
     if (!inst) return Value(kNoone);
     rt.performEvent(inst, EV_CREATE, 0, self);
-    return Value(static_cast<double>(inst->id));
+    return idOf(inst);
 }
 GMFN(instance_destroy) {
     if (argc > 0) {
@@ -98,6 +100,8 @@ GMFN(instance_change) {
     self->solid = o.solid;
     self->persistent = o.persistent;
     self->depth = o.depth;
+    if (self->physics) self->physics->world->destroyBody(self);
+    if (rt.physics) rt.physics->buildBody(self);
     if (perf) {
         if (rt.dw.gen.gms2) rt.performEvent(self, EV_PRECREATE, 0);
         rt.performEvent(self, EV_CREATE, 0);
@@ -114,46 +118,87 @@ GMFN(instance_copy) {
     inst->createOrder = order;
     inst->withOrder = withOrder;
     inst->methodToken.reset();
+    inst->vars.forEach([](int32_t, Value& v) {  // arrays are copied, not shared
+        if (GMArray* a = v.arr()) {
+            auto* copy = new GMArray(*a);
+            copy->rc = 0;
+            v = Value::fromArray(copy);
+        }
+    });
     inst->createdStep = step;
     rt.byId[id] = inst;
     if (B(0)) {
         if (rt.dw.gen.gms2) rt.performEvent(inst, EV_PRECREATE, 0, self);
         rt.performEvent(inst, EV_CREATE, 0, self);
     }
-    return Value(static_cast<double>(id));
+    return idOf(inst);
 }
 
 // ---- collisions
-static Instance* placeFirst(Runner& rt, Instance* self, Instance* other, double x, double y, int obj) {
-    Instance* hit = nullptr;
-    if (!self) return nullptr;
-    eachTarget(rt, self, other, obj, [&](Instance* i) {
-        if (i != self && rt.instancesCollide(self, x, y, i)) {
-            hit = i;
-            return false;
+
+// Goes through a collision target: an object, instance, all/other, a tile map element (2023+) or an
+// array of these. Calls hit(value, x, y) for what passes hitInstance(instance) or hitTiles(element)
+// until it returns false.
+template <typename HitInstance, typename HitTiles, typename Hit>
+static bool eachHit(Runner& rt, Instance* self, Instance* other, const Value& target, HitInstance& hitInstance,
+                    HitTiles& hitTiles, Hit& hit) {
+    if (const GMArray* a = target.arr()) {
+        if (!a->rows.empty()) {
+            std::vector<Value> targets = a->rows[0];
+            for (const Value& v : targets)
+                if (!eachHit(rt, self, other, v, hitInstance, hitTiles, hit)) return false;
         }
         return true;
-    });
-    return hit;
-}
-// A collision target (2023+): an object, instance, all/other, a tilemap element or an array of
-// these. Returns what self at (x, y) meets first (instance id or the tilemap), or noone.
-static Value placeTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
-    if (!self) return Value(kNoone);
-    if (const GMArray* a = target.arr()) {
-        if (!a->rows.empty())
-            for (const Value& v : a->rows[0]) {
-                Value hit = placeTarget(rt, self, other, x, y, v);
-                if (hit.num() != kNoone) return hit;
-            }
-        return Value(kNoone);
     }
     double t = target.num();
     if (t >= Runner::kElementIdBase) {
-        if (const LayerElement* e = rt.elementById(static_cast<int32_t>(t)); e && e->type == ElementType::Tilemap)
-            return rt.tilemapPlace(self, x, y, e->id) ? target : Value(kNoone);
+        const LayerElement* e = rt.elementById(static_cast<int32_t>(t));
+        if (e && e->type == ElementType::Tilemap) return !hitTiles(e->id) || hit(target, e->x, e->y);
     }
-    return idOf(placeFirst(rt, self, other, x, y, static_cast<int>(t)));
+    bool more = true;
+    eachTarget(rt, self, other, static_cast<int>(t), [&](Instance* i) {
+        if (hitInstance(i)) more = hit(idOf(i), i->x, i->y);
+        return more;
+    });
+    return more;
+}
+// The first hit, or noone.
+template <typename HitInstance, typename HitTiles>
+static Value firstHit(Runner& rt, Instance* self, Instance* other, const Value& target, HitInstance hitInstance,
+                      HitTiles hitTiles) {
+    Value found(kNoone);
+    auto hit = [&](const Value& v, double, double) {
+        found = v;
+        return false;
+    };
+    eachHit(rt, self, other, target, hitInstance, hitTiles, hit);
+    return found;
+}
+// All hits, added to a ds_list (sorted by their distance from (x, y) if wanted); returns how many.
+template <typename HitInstance, typename HitTiles>
+static Value listHits(Runner& rt, Instance* self, Instance* other, const Value& target, int list, bool ordered, double x,
+                      double y, HitInstance hitInstance, HitTiles hitTiles) {
+    auto* out = rt.ds->lists.get(list);
+    if (!out) {
+        rt.vm.error("ds_list " + std::to_string(list) + " does not exist");
+        return Value(0.0);
+    }
+    std::vector<std::pair<double, Value>> hits;
+    auto hit = [&](const Value& v, double hx, double hy) {
+        hits.push_back({(hx - x) * (hx - x) + (hy - y) * (hy - y), v});
+        return true;
+    };
+    eachHit(rt, self, other, target, hitInstance, hitTiles, hit);
+    if (ordered) std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    for (auto& h : hits) out->push_back(h.second);
+    return Value(static_cast<double>(hits.size()));
+}
+// What self meets when placed at (x, y).
+static Value placeTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
+    if (!self) return Value(kNoone);
+    return firstHit(rt, self, other, target,
+                    [&](Instance* i) { return i != self && rt.instancesCollide(self, x, y, i); },
+                    [&](int32_t map) { return rt.tilemapPlace(self, x, y, map); });
 }
 GMFN(place_meeting) { return boolV(placeTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
 GMFN(instance_place) { return placeTarget(rt, self, other, D(0), D(1), ARG(2)); }
@@ -242,29 +287,15 @@ GMFN(place_free) {
     });
     return boolV(free);
 }
-GMFN(place_empty) {
-    bool empty = true;
-    rt.forEachInstanceOf(-1, [&](Instance* i) {
-        if (empty && i != self && rt.instancesCollide(self, D(0), D(1), i)) empty = false;
-    });
-    return boolV(empty);
+GMFN(place_empty) {  // (x, y, [target])
+    return boolV(placeTarget(rt, self, other, D(0), D(1), argc > 2 ? ARG(2) : Value(double(INST_ALL))).num() == kNoone);
 }
-GMFN(position_meeting) {
-    bool hit = false;
-    eachTarget(rt, self, other, I(2), [&](Instance* i) {
-        hit = rt.pointInInstance(i, D(0), D(1), true);
-        return !hit;
-    });
-    return boolV(hit);
+static Value positionTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
+    return firstHit(rt, self, other, target, [&](Instance* i) { return rt.pointInInstance(i, x, y, true); },
+                    [&](int32_t map) { return rt.tilemapPoint(map, x, y, true); });
 }
-GMFN(instance_position) {
-    Instance* hit = nullptr;
-    eachTarget(rt, self, other, I(2), [&](Instance* i) {
-        if (rt.pointInInstance(i, D(0), D(1), true)) hit = i;
-        return !hit;
-    });
-    return idOf(hit);
-}
+GMFN(position_meeting) { return boolV(positionTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
+GMFN(instance_position) { return positionTarget(rt, self, other, D(0), D(1), ARG(2)); }
 GMFN(position_empty) {
     bool empty = true;
     rt.forEachInstanceOf(-1, [&](Instance* i) {
@@ -280,38 +311,80 @@ GMFN(position_destroy) {
     for (Instance* i : hits) rt.destroyInstance(i);
     return Value();
 }
-template <typename Test>
-static Value collisionFirst(Runner& rt, Instance* self, Instance* other, int obj, bool notme, Test test) {
-    Instance* hit = nullptr;
-    eachTarget(rt, self, other, obj, [&](Instance* i) {
-        if (notme && i == self) return true;
-        if (test(i)) {
-            hit = i;
-            return false;
-        }
-        return true;
-    });
-    return idOf(hit);
+// collision_*: (shape, target, precise, notme), the _list versions with (list, ordered) after these.
+struct Shape {
+    double x1, y1, x2, y2;
+};
+using InstanceShapeTest = bool (Runner::*)(const Instance*, double, double, double, double, bool) const;
+using TilesShapeTest = bool (Runner::*)(int32_t, double, double, double, double, bool);
+template <typename Use>
+static Value collisionShape(Runner& rt, Instance* self, const Shape& s, bool precise, bool notme, InstanceShapeTest inst,
+                            TilesShapeTest tiles, Use use) {
+    return use([&](Instance* i) { return !(notme && i == self) && (rt.*inst)(i, s.x1, s.y1, s.x2, s.y2, precise); },
+               [&](int32_t map) { return (rt.*tiles)(map, s.x1, s.y1, s.x2, s.y2, precise); });
 }
+#define FIRST_HIT(target) \
+    [&](auto onInstance, auto onTiles) { return firstHit(rt, self, other, target, onInstance, onTiles); }
+#define LIST_HITS(target, list, ordered, x, y) \
+    [&](auto onInstance, auto onTiles) { \
+        return listHits(rt, self, other, target, list, ordered, x, y, onInstance, onTiles); \
+    }
+#define RECTANGLE &Runner::rectInInstance, &Runner::tilemapRect
+#define LINE &Runner::lineInInstance, &Runner::tilemapLine
+#define ELLIPSE &Runner::ellipseInInstance, &Runner::tilemapEllipse
 GMFN(collision_rectangle) {
-    return collisionFirst(rt, self, other, I(4), B(6),
-                          [&](Instance* i) { return rt.rectInInstance(i, D(0), D(1), D(2), D(3), B(5)); });
-}
-GMFN(collision_point) {
-    return collisionFirst(rt, self, other, I(2), B(4), [&](Instance* i) { return rt.pointInInstance(i, D(0), D(1), B(3)); });
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), RECTANGLE, FIRST_HIT(ARG(4)));
 }
 GMFN(collision_line) {
-    return collisionFirst(rt, self, other, I(4), B(6),
-                          [&](Instance* i) { return rt.lineInInstance(i, D(0), D(1), D(2), D(3), B(5)); });
-}
-GMFN(collision_circle) {
-    return collisionFirst(rt, self, other, I(3), B(5),
-                          [&](Instance* i) { return rt.circleInInstance(i, D(0), D(1), D(2), D(2), B(4)); });
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), LINE, FIRST_HIT(ARG(4)));
 }
 GMFN(collision_ellipse) {
-    double cx = (D(0) + D(2)) / 2, cy = (D(1) + D(3)) / 2, rx = std::fabs(D(2) - D(0)) / 2, ry = std::fabs(D(3) - D(1)) / 2;
-    return collisionFirst(rt, self, other, I(4), B(6),
-                          [&](Instance* i) { return rt.circleInInstance(i, cx, cy, rx, ry, B(5)); });
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), ELLIPSE, FIRST_HIT(ARG(4)));
+}
+GMFN(collision_circle) {
+    return collisionShape(rt, self, {D(0) - D(2), D(1) - D(2), D(0) + D(2), D(1) + D(2)}, B(4), B(5), ELLIPSE,
+                          FIRST_HIT(ARG(3)));
+}
+GMFN(collision_rectangle_list) {
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), RECTANGLE,
+                          LIST_HITS(ARG(4), I(7), B(8), (D(0) + D(2)) / 2, (D(1) + D(3)) / 2));
+}
+GMFN(collision_line_list) {  // ordered by distance from (x1, y1)
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), LINE, LIST_HITS(ARG(4), I(7), B(8), D(0), D(1)));
+}
+GMFN(collision_ellipse_list) {
+    return collisionShape(rt, self, {D(0), D(1), D(2), D(3)}, B(5), B(6), ELLIPSE,
+                          LIST_HITS(ARG(4), I(7), B(8), (D(0) + D(2)) / 2, (D(1) + D(3)) / 2));
+}
+GMFN(collision_circle_list) {
+    return collisionShape(rt, self, {D(0) - D(2), D(1) - D(2), D(0) + D(2), D(1) + D(2)}, B(4), B(5), ELLIPSE,
+                          LIST_HITS(ARG(3), I(6), B(7), D(0), D(1)));
+}
+#undef FIRST_HIT
+#undef LIST_HITS
+#undef RECTANGLE
+#undef LINE
+#undef ELLIPSE
+GMFN(collision_point) {
+    return firstHit(rt, self, other, ARG(2),
+                    [&](Instance* i) { return !(B(4) && i == self) && rt.pointInInstance(i, D(0), D(1), B(3)); },
+                    [&](int32_t map) { return rt.tilemapPoint(map, D(0), D(1), B(3)); });
+}
+GMFN(collision_point_list) {
+    return listHits(rt, self, other, ARG(2), I(5), B(6), D(0), D(1),
+                    [&](Instance* i) { return !(B(4) && i == self) && rt.pointInInstance(i, D(0), D(1), B(3)); },
+                    [&](int32_t map) { return rt.tilemapPoint(map, D(0), D(1), B(3)); });
+}
+GMFN(instance_position_list) {  // (x, y, target, list, ordered)
+    return listHits(rt, self, other, ARG(2), I(3), B(4), D(0), D(1),
+                    [&](Instance* i) { return rt.pointInInstance(i, D(0), D(1), true); },
+                    [&](int32_t map) { return rt.tilemapPoint(map, D(0), D(1), true); });
+}
+GMFN(instance_place_list) {
+    if (!self) return Value(0.0);
+    return listHits(rt, self, other, ARG(2), I(3), B(4), D(0), D(1),
+                    [&](Instance* i) { return i != self && rt.instancesCollide(self, D(0), D(1), i); },
+                    [&](int32_t map) { return rt.tilemapPlace(self, D(0), D(1), map); });
 }
 
 // ---- distances and motion
@@ -323,19 +396,18 @@ static double boxDistance(const Runner::BBox& b, double x, double y) {
 GMFN(distance_to_point) {
     if (!self) return Value(0.0);
     Runner::BBox b = rt.bbox(self);
-    if (!b.valid) return Value(std::hypot(D(0) - self->x, D(1) - self->y));
     return Value(boxDistance(b, D(0), D(1)));
 }
 GMFN(distance_to_object) {
     if (!self) return Value(0.0);
-    double best = 1e10;
+    double best = 1000000;
     Runner::BBox a = rt.bbox(self);
     eachTarget(rt, self, other, I(0), [&](Instance* i) {
         if (i == self) return true;
         Runner::BBox b = rt.bbox(i);
         double dx = std::max({0.0, b.left - a.right, a.left - b.right});
         double dy = std::max({0.0, b.top - a.bottom, a.top - b.bottom});
-        best = std::min(best, std::sqrt(dx * dx + dy * dy));
+        best = std::min(best, static_cast<double>(std::sqrt(static_cast<float>(dx * dx + dy * dy))));  // as GameMaker's
         return true;
     });
     return Value(best);
@@ -367,7 +439,7 @@ static bool freeAt(Runner& rt, Instance* self, double x, double y, bool useAll) 
 static void moveContact(Runner& rt, Instance* self, double dir, double maxDist, bool useAll) {
     if (!self) return;
     int steps = maxDist <= 0 ? 1000 : static_cast<int>(std::lround(maxDist));
-    double dx = std::cos(dir * M_PI / 180), dy = -std::sin(dir * M_PI / 180);
+    float dx = dirCos(static_cast<float>(dir)), dy = -dirSin(static_cast<float>(dir));
     if (!freeAt(rt, self, self->x, self->y, useAll)) return;
     for (int i = 1; i <= steps && freeAt(rt, self, self->x + dx, self->y + dy, useAll); i++) {
         self->x += dx;
@@ -377,7 +449,7 @@ static void moveContact(Runner& rt, Instance* self, double dir, double maxDist, 
 static void moveOutside(Runner& rt, Instance* self, double dir, double maxDist, bool useAll) {
     if (!self) return;
     int steps = maxDist <= 0 ? 1000 : static_cast<int>(std::lround(maxDist));
-    double dx = std::cos(dir * M_PI / 180), dy = -std::sin(dir * M_PI / 180);
+    float dx = dirCos(static_cast<float>(dir)), dy = -dirSin(static_cast<float>(dir));
     for (int i = 1; i <= steps && !freeAt(rt, self, self->x, self->y, useAll); i++) {
         self->x += dx;
         self->y += dy;
@@ -395,8 +467,8 @@ static void moveBounce(Runner& rt, Instance* self, bool advanced, bool useAll) {
         const int n = 18;
         double dir = 10.0 * std::round(self->direction / 10.0), ldir = dir, rdir = dir;
         auto blocked = [&](double d) {
-            double r = d * M_PI / 180;
-            return !freeAt(rt, self, self->x + self->speed * std::cos(r), self->y - self->speed * std::sin(r), useAll);
+            float r = static_cast<float>(d);
+            return !freeAt(rt, self, self->x + self->speed * dirCos(r), self->y - self->speed * dirSin(r), useAll);
         };
         for (int i = 1; i < 2 * n; i++) {
             ldir -= 180.0 / n;
@@ -427,8 +499,8 @@ GMFN(move_bounce_all) { moveBounce(rt, self, B(0), true); return Value(); }
 GMFN(place_snapped) {
     if (!self) return boolV(false);
     double h = D(0), v = D(1);
-    if (h > 0 && std::fabs(self->x - h * std::round(self->x / h)) >= 0.001) return boolV(false);
-    if (v > 0 && std::fabs(self->y - v * std::round(self->y / v)) >= 0.001) return boolV(false);
+    if (h > 0 && std::fabs(self->x - h * std::nearbyint(self->x / h)) >= 0.001) return boolV(false);
+    if (v > 0 && std::fabs(self->y - v * std::nearbyint(self->y / v)) >= 0.001) return boolV(false);
     return boolV(true);
 }
 GMFN(move_random) {  // a free position snapped to (hsnap, vsnap), at most 100 tries
@@ -436,12 +508,12 @@ GMFN(move_random) {  // a free position snapped to (hsnap, vsnap), at most 100 t
     double xmin = 0, xmax = rt.roomWidth, ymin = 0, ymax = rt.roomHeight;
     Runner::BBox b = rt.bbox(self);
     if (b.valid) {
-        xmin = std::round(self->x - b.left);
-        xmax = std::round(xmax + self->x - b.right);
-        ymin = std::round(self->y - b.top);
-        ymax = std::round(ymax + self->y - b.bottom);
+        xmin = std::nearbyint(self->x - b.left);
+        xmax = std::nearbyint(xmax + self->x - b.right);
+        ymin = std::nearbyint(self->y - b.top);
+        ymax = std::nearbyint(ymax + self->y - b.bottom);
     }
-    double sx = std::round(D(0)), sy = std::round(D(1));
+    double sx = std::nearbyint(D(0)), sy = std::nearbyint(D(1));
     for (int i = 1; i < 100; i++) {
         double x = xmin + rt.rng.next() * (xmax - xmin);
         if (sx > 0) x = sx * std::floor(x / sx);
@@ -458,8 +530,8 @@ GMFN(move_random) {  // a free position snapped to (hsnap, vsnap), at most 100 t
 GMFN(move_snap) {
     if (!self) return Value();
     double h = D(0), v = D(1);
-    if (h > 0) self->x = std::round(self->x / h) * h;
-    if (v > 0) self->y = std::round(self->y / v) * v;
+    if (h > 0) self->x = std::nearbyint(self->x / h) * h;
+    if (v > 0) self->y = std::nearbyint(self->y / v) * v;
     return Value();
 }
 GMFN(move_wrap) {
@@ -499,12 +571,11 @@ GMFN(instance_activate_object) { setActiveFor(rt, I(0), true); return Value(); }
 GMFN(instance_deactivate_object) { setActiveFor(rt, I(0), false); return Value(); }
 static void regionActivate(Runner& rt, Instance* self, double l, double t, double w, double h, bool inside,
                            bool active, bool notme) {
+    double r = l + w - 1, bottom = t + h - 1;
     for (Instance* i : rt.instances) {
         if (i->destroyed || (notme && i == self)) continue;
         Runner::BBox b = rt.bbox(i);
-        double bl = b.valid ? b.left : i->x, br = b.valid ? b.right : i->x;
-        double bt = b.valid ? b.top : i->y, bb = b.valid ? b.bottom : i->y;
-        bool in = br >= l && bl <= l + w && bb >= t && bt <= t + h;
+        bool in = b.right >= l && b.left <= r && b.bottom >= t && b.top <= bottom;
         if (in == inside) rt.setActive(i, active);
     }
 }
@@ -571,8 +642,8 @@ GMFN(object_get_physics) { auto* o = obj(rt, I(0)); return boolV(o && o->physics
 GMFN(instance_id_get) {  // the n-th active instance (instance_id[n])
     int64_t n = 0, index = I(0);
     for (Instance* i : rt.instances)
-        if (Runner::live(i) && n++ == index) return Value(static_cast<double>(i->id));
-    return Value(kNoone);
+        if (i->active && n++ == index) return idOf(i);
+    return refV(RefKind::Instance, INST_NOONE);
 }
 // @@GetInstance@@(object or instance): what obj.member resolves against when calling a method
 // on an object (its first instance) or an instance id.
@@ -613,8 +684,8 @@ GMFN(room_restart) {
     rt.restartPending = true;
     return Value();
 }
-GMFN(room_next) { return Value(static_cast<double>(rt.roomNext(I(0)))); }
-GMFN(room_previous) { return Value(static_cast<double>(rt.roomPrevious(I(0)))); }
+GMFN(room_next) { return refV(RefKind::Room, rt.roomNext(I(0))); }
+GMFN(room_previous) { return refV(RefKind::Room, rt.roomPrevious(I(0))); }
 GMFN(room_exists) { return boolV(roomValid(rt, I(0))); }
 GMFN(room_get_name) { return Value(roomValid(rt, I(0)) ? std::string(rt.dw.rooms[I(0)].name) : "<undefined>"); }
 
@@ -686,7 +757,7 @@ GMFN(room_get_viewport) {  // [visible, x, y, w, h]
     int v = I(1);
     if (r && v >= 0 && static_cast<size_t>(v) < r->views.size()) {
         const RoomView& rv = r->views[v];
-        a->rows[0] = {Value::boolean(rv.enabled), Value(double(rv.portX)), Value(double(rv.portY)),
+        a->rows[0] = {Value(rv.enabled ? 1.0 : 0.0), Value(double(rv.portX)), Value(double(rv.portY)),
                       Value(double(rv.portW)), Value(double(rv.portH))};
     } else {
         a->rows[0] = {Value(0.0), Value(0.0), Value(0.0), Value(0.0), Value(0.0)};
@@ -837,6 +908,7 @@ GMFN(layer_tile_create) {  // (layer, x, y, sprite, left, top, width, height)
     t.height = I(7);
     t.depth = L ? L->depth : 0;
     t.layer = L ? L->id : -1;
+    t.blend = 0xFFFFFFFF;  // read back so until a colour is set
     rt.tiles.push_back(t);
     return Value(static_cast<double>(t.id));
 }
@@ -867,8 +939,8 @@ TILE_GET(layer_tile_get_xscale, t->xscale, 1.0)
 TILE_GET(layer_tile_get_yscale, t->yscale, 1.0)
 TILE_GET(layer_tile_get_blend, static_cast<double>(t->blend), 0.0)
 TILE_GET(layer_tile_get_alpha, t->alpha, 0.0)
-TILE_GET(layer_tile_get_visible, Value::boolean(t->visible), Value::boolean(false))
-TILE_GET(layer_tile_get_sprite, static_cast<double>(t->background), -1.0)
+TILE_GET(layer_tile_get_visible, boolV(t->visible), boolV(false))
+TILE_GET(layer_tile_get_sprite, refV(RefKind::Sprite, t->background), -1.0)
 GMFN(layer_tile_get_region) {
     Tile* t = tile(rt, I(0));
     Value arr = Value::newArray();
@@ -965,6 +1037,7 @@ GMFN(path_start) {
     // As GameMaker (Assign_Path): negative speeds start at the end; an absolute path moves the
     // instance onto the path, a relative one anchors the path's first point at the instance.
     self->pathIndex = p;
+    self->pathUsed = true;
     self->pathSpeed = D(1);
     self->pathEndAction = I(2);
     self->pathPosition = self->pathPositionPrevious = self->pathSpeed >= 0 ? 0 : 1;
@@ -1011,7 +1084,9 @@ void registerInstanceBuiltins(Runner& rt) {
     GMREG(instance_copy); GMREG(place_meeting); GMREG(move_and_collide); GMREG(instance_place); GMREG(place_free); GMREG(place_empty);
     GMREG(position_meeting); GMREG(instance_position); GMREG(position_empty); GMREG(position_destroy);
     GMREG(collision_rectangle); GMREG(collision_point); GMREG(collision_line); GMREG(collision_circle);
-    GMREG(collision_ellipse); GMREG(distance_to_point); GMREG(distance_to_object); GMREG(motion_set);
+    GMREG(collision_ellipse); GMREG(collision_circle_list); GMREG(collision_rectangle_list);
+    GMREG(collision_point_list); GMREG(collision_line_list); GMREG(collision_ellipse_list); GMREG(instance_place_list);
+    GMREG(instance_position_list); GMREG(distance_to_point); GMREG(distance_to_object); GMREG(motion_set);
     GMREG(motion_add); GMREG(move_towards_point); GMREG(move_snap); GMREG(move_wrap);
     GMREG(move_contact_solid); GMREG(move_contact_all); GMREG(move_outside_solid); GMREG(move_outside_all);
     GMREG(move_bounce_solid); GMREG(move_bounce_all); GMREG(place_snapped); GMREG(move_random);

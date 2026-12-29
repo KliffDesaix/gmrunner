@@ -215,6 +215,7 @@ GMFN(vertex_format_add_colour) { addElement(VT_COLOUR, VU_COLOUR); return Value(
 GMFN(vertex_format_add_normal) { addElement(VT_FLOAT3, VU_NORMAL); return Value(); }
 GMFN(vertex_format_add_texcoord) { addElement(VT_FLOAT2, VU_TEXCOORD); return Value(); }
 GMFN(vertex_format_add_custom) { addElement(I(0), I(1)); return Value(); }  // (type, usage)
+static std::unordered_set<int> g_deletedFormats;
 GMFN(vertex_format_end) {
     if (!g_inFormat) return Value(-1.0);
     g_inFormat = false;
@@ -225,13 +226,17 @@ GMFN(vertex_format_end) {
         bool same = true;
         for (size_t k = 0; k < f.elements.size() && same; k++)
             same = f.elements[k].type == g_building.elements[k].type && f.elements[k].usage == g_building.elements[k].usage;
-        if (same) return Value(static_cast<double>(i));
+        if (same) {
+            g_deletedFormats.erase(static_cast<int>(i));
+            return Value(static_cast<double>(i));
+        }
     }
     g_formats.push_back(g_building);
     return Value(static_cast<double>(g_formats.size() - 1));
 }
 GMFN(vertex_format_delete) {
-    (void)rt;  // formats may be shared between identical declarations, so they stay valid
+    (void)rt;  // identical formats are shared, so it stays valid for the buffers made with it
+    g_deletedFormats.insert(I(0));
     return Value();
 }
 GMFN(vertex_format_get_info) {
@@ -279,6 +284,22 @@ GMFN(vertex_delete_buffer) {
         b->live = false;
     }
     return Value();
+}
+GMFN(vertex_buffer_exists) { (void)argc; return yesNo(vbuf(I(0)) != nullptr); }
+GMFN(vertex_format_exists) { (void)argc; return yesNo(format(I(0)) != nullptr && !g_deletedFormats.count(I(0))); }
+// (vertex buffer, first vertex, count, buffer, offset): the buffer, or -1
+GMFN(buffer_copy_from_vertex_buffer) {
+    VBuffer* b = vbuf(I(0));
+    std::vector<uint8_t>* to = bufferBytes(I(3));
+    VFormat* f = b ? format(b->format) : nullptr;
+    int first = I(1), count = I(2), at = I(4);
+    if (!f || !to || b->frozen || count <= 0 || first < 0 || first >= b->count || at < 0 ||
+        static_cast<size_t>(at) > to->size())
+        return Value(-1.0);
+    size_t size = static_cast<size_t>(std::min(count, b->count - first)) * f->size, from = static_cast<size_t>(first) * f->size;
+    if (to->size() < at + size) to->resize(at + size);
+    std::copy_n(b->data.begin() + static_cast<std::ptrdiff_t>(from), size, to->begin() + at);
+    return ARG(3);
 }
 GMFN(vertex_begin) {
     if (VBuffer* b = vbuf(I(0))) {
@@ -341,7 +362,11 @@ GMFN(vertex_get_number) { VBuffer* b = vbuf(I(0)); return Value(b ? static_cast<
 GMFN(vertex_get_buffer_size) {
     VBuffer* b = vbuf(I(0));
     VFormat* f = b ? format(b->format) : nullptr;
-    return Value(b && f ? static_cast<double>(b->count * f->size) : 0.0);
+    if (!b || !f) return Value(0.0);
+    // The room it has: it grows by doubling.
+    size_t need = static_cast<size_t>(b->count) * f->size, size = 32768;
+    while (size < need) size *= 2;
+    return Value(static_cast<double>(size));
 }
 static void submit(Runner& rt, VBuffer& b, int prim, double texture, int offset, int number) {
     VFormat* f = format(b.format);
@@ -668,6 +693,7 @@ void registerVertexBuiltins(Runner& rt) {
     GMREG(vertex_format_add_normal); GMREG(vertex_format_add_texcoord);
     GMALIAS(vertex_format_add_textcoord, vertex_format_add_texcoord); GMREG(vertex_format_add_custom);
     GMREG(vertex_format_end); GMREG(vertex_format_delete); GMREG(vertex_format_get_info);
+    GMREG(vertex_buffer_exists); GMREG(vertex_format_exists); GMREG(buffer_copy_from_vertex_buffer);
     GMREG(vertex_create_buffer); GMREG(vertex_create_buffer_ext); GMREG(vertex_delete_buffer); GMREG(vertex_begin);
     GMREG(vertex_end); GMREG(vertex_freeze); GMREG(vertex_position); GMREG(vertex_position_3d); GMREG(vertex_normal);
     GMREG(vertex_texcoord); GMREG(vertex_colour); GMALIAS(vertex_color, vertex_colour); GMREG(vertex_argb);

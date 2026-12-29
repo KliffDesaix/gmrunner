@@ -21,6 +21,7 @@ enum class VT : uint8_t { Real, String, Array, Undefined, Int32, Int64, Bool, Pt
 enum class RefKind : uint8_t {
     Object, Sprite, Sound, Room, Path, Script, Font, Timeline, Shader, Sequence, AnimCurve, ParticleSystem,
     Tileset, Instance, DsList, DsMap, DsGrid, DsStack, DsQueue, DsPriority, Buffer,
+    Layer, Tilemap, Surface, ParticleType, ParticleEmitter,
     Self,  // `self` or `other` in an instance's code: a struct to typeof(), the instance's id otherwise
 };
 extern const char* const kRefKindNames[];  // as string() writes them
@@ -192,6 +193,7 @@ struct GMObject {
     Instance* inst = nullptr;
     std::shared_ptr<bool> alive;         // created on demand for weak references to this struct
     Value staticKeep;                    // static_set: keeps the static struct alive
+    bool native = false;                 // the runner's own kind: struct_get_names and instanceof see nothing
     std::unique_ptr<GMWeakRef> weakRef;  // set when this struct is a weak reference
     ~GMObject();
 };
