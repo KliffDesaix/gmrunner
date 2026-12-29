@@ -75,6 +75,8 @@ if [ -n "$crashed" ] && grep -aq "^$crashed = " "$results"; then
     { sed -n 2p "$kept/sources.sha"; printf '%s' "$crashed"; } > "$work/save/gmtest_started.txt"
     play
 fi
+# A Mac without a graphics chip (GitHub's) draws in software, and rounds lines and colours otherwise.
+if grep -aq 'Software Renderer' "$work/gmrunner.log"; then drawing=0; echo "gmtest: software renderer, drawing tests left out"; fi
 if [ ! -f "$ref" ]; then
     echo "$(wc -l < "$results" | tr -d ' ') results in $results; no reference yet (tools/gmtest.sh --take-reference)"
     exit 0

@@ -51,7 +51,7 @@ tools/gmtest.sh --take-reference  take over the results of a run in GameMaker's 
 
 Changed tests need a new run in GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
 until the window closes. A test that crashes GameMaker ends the run; started again, it notes the
-crash and goes on with the next test. The drawing tests need a GPU, so only macOS compares them.
+crash and goes on with the next test. The drawing tests need a GPU, so only Macs that have one compare them.
 
 ## Testing options
 
