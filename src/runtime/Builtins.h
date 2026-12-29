@@ -70,6 +70,9 @@ inline double texArg(const Value& v) {
 // BufferLib, for vertex buffers: a buffer's bytes (nullptr if it doesn't exist) and a new buffer.
 std::vector<uint8_t>* bufferBytes(int id);
 void bufferSeek(int id, size_t position);
+// Writes data from `position` on, whole rows only (as buffer_get_surface does): a grow buffer grows, any
+// other one takes what fits.
+void bufferWriteRows(int id, size_t position, const std::vector<uint8_t>& data, size_t row);
 int bufferCreateWith(std::vector<uint8_t> data, int type, int align);
 void bufferDelete(int id);
 // JsonLib: JSON text as GML values (structs and arrays), as json_parse.

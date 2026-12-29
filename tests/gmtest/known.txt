@@ -64,3 +64,6 @@ save.file.globals: GameMaker loses strings in global variables
 save.file.state: GameMaker loses structs and methods, and doesn't put static variables back
 save.buffer.globals: the same as save.file.globals
 save.buffer.state: the same as save.file.state
+draw.copy.format.r8: gmRunner has these surfaces where the graphics driver can draw to them
+draw.copy.format.rg8: the same
+set.defaults.other: the texture's page isn't loaded yet in GameMaker, and its macOS runner has no sleep margin

@@ -43,7 +43,7 @@ static std::vector<Setting>& settings() {
         {"gesture_rotate_time", "gesture_get_rotate_time", Value(0.16)},
         {"gesture_rotate_angle", "gesture_get_rotate_angle", Value(5.0)},
         {"gesture_tap_count", "gesture_get_tap_count", Value(1.0)},
-        {"http_set_connect_timeout", "http_get_connect_timeout", Value(60000.0)},
+        {"http_set_connect_timeout", "http_get_connect_timeout", Value::i32(60000)},
         {"http_set_request_crossorigin", "http_get_request_crossorigin", Value("")},
         // Vector sprites (SWF, SVG) aren't drawn here.
         {"draw_set_swf_aa_level", "draw_get_swf_aa_level", Value(1.0)},

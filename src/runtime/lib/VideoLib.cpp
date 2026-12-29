@@ -106,7 +106,7 @@ GMFN(video_draw) {  // [status (0 ok, -1 error), surface, -1]
         gVideo.frameReady = !gVideo.rgba.empty();
     }
     if (gVideo.frameReady && gVideo.rgba.size() == static_cast<size_t>(w) * h * 4) {
-        rt.gfx->writeSurface(gVideo.surface, gVideo.rgba.data(), w, h);
+        rt.gfx->writeSurfacePixels(gVideo.surface, gVideo.rgba.data());
         gVideo.frameReady = false;
     }
     row = {Value(0.0), Value(static_cast<double>(gVideo.surface)), Value(-1.0)};

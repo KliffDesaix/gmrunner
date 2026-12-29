@@ -6,7 +6,7 @@ switch (stage) {
     case 1:
         gmt_check("net.send", function() {
             var _b = packet("hello"), _r = [];
-            array_push(_r, network_send_packet(sock.client, _b, buffer_tell(_b)), network_send_packet(sock.client, _b, 3), network_send_raw(sock.raw_client, _b, 6), network_send_udp(sock.udp_client, "127.0.0.1", 26512, _b, 6), network_send_udp_raw(sock.udp_client, "127.0.0.1", 26512, _b, 4));
+            array_push(_r, network_send_packet(sock.client, _b, buffer_tell(_b)), network_send_packet(sock.client, _b, 3), network_send_raw(sock.raw_client, _b, 6), network_send_udp(sock.udp_client, "127.0.0.1", port + 2, _b, 6), network_send_udp_raw(sock.udp_client, "127.0.0.1", port + 2, _b, 4));
             array_push(_r, network_send_packet(sock.refused, _b, 6));
             if (variable_struct_exists(sock, "server_peer")) array_push(_r, network_send_packet(sock.server_peer, _b, 5));
             if (variable_struct_exists(sock, "raw_server_peer")) array_push(_r, network_send_raw(sock.raw_server_peer, _b, 2));
@@ -31,7 +31,7 @@ switch (stage) {
         break;
     case 4:
         network_set_config(network_config_use_non_blocking_socket, 1);
-        gmt_check("net.non_blocking", function() { sock.late = network_create_socket(network_socket_tcp); return network_connect(sock.late, "127.0.0.1", 26510) >= 0; });
+        gmt_check("net.non_blocking", function() { sock.late = network_create_socket(network_socket_tcp); return network_connect(sock.late, "127.0.0.1", port) >= 0; });
         break;
     case 6:
         network_set_config(network_config_use_non_blocking_socket, 0);

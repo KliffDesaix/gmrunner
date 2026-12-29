@@ -1661,21 +1661,10 @@ bool Graphics::surfaceResetTarget() {
     return true;
 }
 
-void Graphics::surfaceCopy(int dest, double x, double y, int src) {
-    if (!surfaceExists(dest) || !surfaceExists(src)) return;
-    TargetState saved = currentState();
-    int t = surfaces_[dest];
-    bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
-    bool ab = alphaBlend_;
-    int sh = shader_;
-    r_.setShader(-1);
-    setAlphaBlend(false);
-    int st = surfaces_[src];
-    int w = r_.targetWidth(st), h = r_.targetHeight(st);
-    drawTexRect(r_.targetTexture(st), w, h, 0, 0, w, h, 0, 0, w, h, x, y, 1, 1, 0, 0xFFFFFF, 1);
-    setAlphaBlend(ab);
-    r_.setShader(sh);
-    restoreState(saved);
+// surface_copy: written, not blended. As GameMaker does it, it is a drawing like any other, without
+// shader, blending and depth test: the colour mask, fog, culling, stencil and world matrix count.
+void Graphics::surfaceCopy(int dest, int x, int y, int src) {
+    if (surfaceExists(src)) surfaceCopyPart(dest, x, y, src, 0, 0, surfaceWidth(src), surfaceHeight(src));
 }
 
 void Graphics::drawSurface(int id, double x, double y, double xs, double ys, double rot, uint32_t col, double a) {
@@ -1730,14 +1719,11 @@ void Graphics::drawSurfaceGeneral(int id, double left, double top, double w, dou
                  rot, packed);
 }
 
-// surface_copy_part: a region of one surface written (not blended) into another at x, y.
-void Graphics::surfaceCopyPart(int dest, double x, double y, int src, double left, double top, double w, double h) {
+// A region of the source that reaches over its edges isn't cut off: the pixels at the edge repeat.
+void Graphics::surfaceCopyPart(int dest, int x, int y, int src, int left, int top, int w, int h) {
     if (!surfaceExists(dest) || !surfaceExists(src) || dest == src) return;
     int st = surfaces_[src];
     int sw = r_.targetWidth(st), sh = r_.targetHeight(st);
-    double l = std::max(0.0, left), tp = std::max(0.0, top);
-    double r = std::min<double>(sw, left + w), b = std::min<double>(sh, top + h);
-    if (r <= l || b <= tp) return;
     TargetState saved = currentState();
     int t = surfaces_[dest];
     bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
@@ -1745,8 +1731,9 @@ void Graphics::surfaceCopyPart(int dest, double x, double y, int src, double lef
     int shd = shader_;
     r_.setShader(-1);
     setAlphaBlend(false);
-    drawTexRect(r_.targetTexture(st), sw, sh, l, tp, r - l, b - tp, 0, 0, r - l, b - tp, x + (l - left), y + (tp - top),
-                1, 1, 0, 0xFFFFFF, 1);
+    r_.setDepth(false, false, zFunc_);
+    drawTexRect(r_.targetTexture(st), sw, sh, left, top, w, h, 0, 0, w, h, x, y, 1, 1, 0, 0xFFFFFF, 1);
+    r_.setDepth(zTest_, zWrite_, zFunc_);
     setAlphaBlend(ab);
     r_.setShader(shd);
     restoreState(saved);
@@ -2501,23 +2488,15 @@ bool Graphics::readCurrentTarget(int x, int y, int w, int h, std::vector<uint8_t
     return true;
 }
 
-bool Graphics::writeSurface(int id, const uint8_t* rgba, int w, int h) {
-    if (!surfaceExists(id) || !enabled_) return false;
-    uint32_t tex = r_.createTexture(w, h, rgba);
-    TargetState saved = currentState();
-    int t = surfaces_[id];
-    bindAndSetup(t, r_.targetWidth(t), r_.targetHeight(t));
-    bool ab = alphaBlend_;
-    int sh = shader_;
-    r_.setShader(-1);
-    setAlphaBlend(false);  // the pixels replace what is there, alpha included
-    drawTexRect(tex, w, h, 0, 0, w, h, 0, 0, w, h, 0, 0, 1, 1, 0, 0xFFFFFF, 1);
-    r_.flush();
-    setAlphaBlend(ab);
-    r_.setShader(sh);
-    restoreState(saved);
-    r_.deleteTexture(tex);
-    return true;
+void Graphics::readSurfacePixels(int id, std::vector<uint8_t>& pixels) {
+    if (surfaceExists(id)) r_.readTarget(surfaces_[id], pixels);
+}
+void Graphics::writeSurfacePixels(int id, const uint8_t* pixels) {
+    if (surfaceExists(id)) r_.writeTarget(surfaces_[id], pixels);
+}
+size_t Graphics::surfaceRowBytes(int id) const {
+    if (!surfaceExists(id)) return 0;
+    return static_cast<size_t>(surfaceWidth(id)) * Renderer::pixelSize(r_.targetFormat(surfaces_[id]));
 }
 
 int Graphics::addPage(int w, int h, std::vector<uint8_t> rgba) {

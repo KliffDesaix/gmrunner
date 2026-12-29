@@ -222,7 +222,7 @@ public:
     int surfaceHeight(int id) const;
     bool surfaceSetTarget(int id);
     bool surfaceResetTarget();
-    void surfaceCopy(int dest, double x, double y, int src);
+    void surfaceCopy(int dest, int x, int y, int src);
     void surfaceResize(int id, int w, int h);
     void drawSurface(int id, double x, double y, double xs, double ys, double rot, uint32_t col, double a);
     void drawSurfacePart(int id, double left, double top, double w, double h, double x, double y, double xs,
@@ -234,7 +234,7 @@ public:
     // draw_surface_general: part of a surface, scaled, rotated about (x, y), one colour per corner.
     void drawSurfaceGeneral(int id, double left, double top, double w, double h, double x, double y, double xs,
                             double ys, double rot, const uint32_t (&cols)[4], double a);
-    void surfaceCopyPart(int dest, double x, double y, int src, double left, double top, double w, double h);
+    void surfaceCopyPart(int dest, int x, int y, int src, int left, int top, int w, int h);
     int surfaceGetTarget() const;  // the GML surface being drawn to, -1 for the window
     // Tile maps: the tileset's current animation frame, one tile, and a whole tile map at a position.
     void drawTileData(int tileset, uint32_t data, int frame, double x, double y, uint32_t col, double a);
@@ -263,11 +263,14 @@ public:
     // (32, 32), generated procedurally to resemble GameMaker's.
     void drawParticleShape(int shape, double x, double y, double xs, double ys, double rot, uint32_t col, double a);
 
-    // Surface pixels (top row first, RGBA) for surface_getpixel, buffer_get/set_surface, sprite_create_from_surface.
+    // Surface pixels (top row first, RGBA) for surface_getpixel, sprite_create_from_surface.
     bool readSurface(int id, int x, int y, int w, int h, std::vector<uint8_t>& rgba);
     // draw_getpixel: pixels of the target being drawn to (top-left origin).
     bool readCurrentTarget(int x, int y, int w, int h, std::vector<uint8_t>& rgba);
-    bool writeSurface(int id, const uint8_t* rgba, int w, int h);
+    // buffer_get/set_surface: all pixels in the surface's own format, whatever the drawing settings are.
+    void readSurfacePixels(int id, std::vector<uint8_t>& pixels);
+    void writeSurfacePixels(int id, const uint8_t* pixels);
+    size_t surfaceRowBytes(int id) const;
     // A new texture page (run-time sprites); returns its index.
     int addPage(int w, int h, std::vector<uint8_t> rgba);
     void removePage(int index);  // a page addPage made: nothing may draw from it any more

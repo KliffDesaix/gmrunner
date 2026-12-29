@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "GL.h"
+#include "util/HalfFloat.h"
 
 namespace gm {
 
@@ -749,6 +750,67 @@ void Renderer::readPixels(int x, int y, int w, int h, uint8_t* rgba) {
             std::memcpy(b, row.data(), row.size());
         }
     }
+}
+
+int Renderer::pixelSize(int format) {
+    switch (format) {
+        case R8: return 1;
+        case RG8: case RGBA4: case R16F: return 2;
+        case RGBA16F: return 8;
+        case RGBA32F: return 16;
+        default: return 4;
+    }
+}
+
+void Renderer::readTarget(int id, std::vector<uint8_t>& pixels) {
+    if (!targetExists(id)) return;
+    const Target& t = targets_[id];
+    size_t count = static_cast<size_t>(t.w) * t.h, size = static_cast<size_t>(pixelSize(t.format));
+    pixels.assign(count * size, 0);
+    if (!enabled_) return;
+    flush();
+    GLint prev = 0;
+    GetIntegerv(FRAMEBUFFER_BINDING, &prev);
+    BindFramebuffer(FRAMEBUFFER, t.fbo);
+    PixelStorei(PACK_ALIGNMENT, 1);
+    // OpenGL ES reads four channels only, as bytes or floats: the format is put together here.
+    if (t.format == R16F || t.format == R32F || t.format == RGBA16F || t.format == RGBA32F) {
+        size_t channels = t.format == R16F || t.format == R32F ? 1 : 4;
+        std::vector<float> px(count * 4);
+        ReadPixels(0, 0, t.w, t.h, RGBA, FLOAT, px.data());
+        uint8_t* out = pixels.data();
+        for (size_t i = 0; i < count; i++)
+            for (size_t c = 0; c < channels; c++, out += size / channels) {
+                uint16_t half = toHalf(px[i * 4 + c]);
+                if (t.format == R16F || t.format == RGBA16F) std::memcpy(out, &half, 2);
+                else std::memcpy(out, &px[i * 4 + c], 4);
+            }
+    } else {
+        std::vector<uint8_t> px(count * 4);
+        ReadPixels(0, 0, t.w, t.h, RGBA, UNSIGNED_BYTE, px.data());
+        if (t.format == RGBA8) pixels = std::move(px);
+        else if (t.format == RGBA4)
+            for (size_t i = 0; i < count; i++) {
+                pixels[i * 2] = static_cast<uint8_t>((px[i * 4 + 2] & 0xF0) | px[i * 4 + 3] >> 4);
+                pixels[i * 2 + 1] = static_cast<uint8_t>((px[i * 4] & 0xF0) | px[i * 4 + 1] >> 4);
+            }
+        else
+            for (size_t i = 0; i < count; i++) std::memcpy(&pixels[i * size], &px[i * 4], size);
+    }
+    BindFramebuffer(FRAMEBUFFER, static_cast<GLuint>(prev));
+}
+
+void Renderer::writeTarget(int id, const uint8_t* pixels) {
+    if (!enabled_ || !targetExists(id)) return;
+    flush();
+    const Target& t = targets_[id];
+    GLint internal;
+    GLenum layout = RGBA, type = UNSIGNED_BYTE;
+    formatStorage(t.format, internal, layout, type);
+    BindTexture(TEXTURE_2D, t.tex);
+    PixelStorei(UNPACK_ALIGNMENT, 1);
+    TexSubImage2D(TEXTURE_2D, 0, 0, 0, t.w, t.h, layout, type, pixels);
+    BindTexture(TEXTURE_2D, tex_);
 }
 
 // ---------------------------------------------------------------------------------------------
