@@ -40,7 +40,7 @@ deleted at any time.
 ## Feature tests
 
 `tests/gmtest` is a GameMaker project whose scripts write what they observe as `name = value` lines:
-about 1,200 results for strings, numbers, data structures, files, instances, collisions, layers,
+about 1,500 results for strings, numbers, data structures, files, instances, collisions, layers,
 drawing (pixels read back), physics and networking. `reference.txt` holds the results of
 GameMaker's own runner, `known.txt` the differences that are meant to be there, with their reasons.
 
@@ -49,6 +49,11 @@ tools/gmtest.sh --prebuilt        run the compiled tests in gmRunner and compare
 tools/gmtest.sh                   build them with GameMaker first, after changing them
 tools/gmtest.sh --take-reference  take over the results of a run in GameMaker's IDE
 ```
+
+The functions only GameMaker: Studio 1 had (`gmt_studio1.gml`) are scripts in later versions, which
+GameMaker adds to old projects it imports. `make_project.py` takes those from the GameMaker installed,
+for the project the IDE opens; they aren't part of this repository. gmRunner runs its own functions
+instead (`--builtins-first`), and the compiled tests kept here have empty scripts in their place.
 
 Changed tests need a new run in GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
 until the window closes. A test that crashes GameMaker ends the run; started again, it notes the
@@ -71,6 +76,8 @@ For developing the runner without playing by hand:
 --seed N             deterministic random numbers (repeatable runs)
 --save-dir DIR       use a separate save folder (tests start from a fresh save)
 --gles               use an OpenGL ES 2 context, the code path the Switch uses
+--builtins-first     call the runner's own function where the game has a script of the same name (for
+                     comparing the Studio 1 functions with the scripts GameMaker adds to old projects)
 --capture-screen     screenshots show the final letterboxed/rotated screen
 --trace              log room changes and their callers
 ```

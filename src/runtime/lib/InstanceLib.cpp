@@ -434,8 +434,8 @@ GMFN(motion_add) {
 }
 GMFN(move_towards_point) {
     if (!self) return Value();
-    double dir = std::atan2(-(D(1) - self->y), D(0) - self->x) * 180.0 / M_PI;
-    self->setSpeedDir(D(2), dir);
+    self->setHVSpeed(D(0) - self->x, D(1) - self->y);
+    self->setSpeed(D(2));
     return Value();
 }
 // ---- classic motion (YoYo's Function_Movement): free = no solid instance there (or no
@@ -807,10 +807,6 @@ GMFN(sprite_get_bbox_left) { auto* s = spr(rt, I(0)); return Value(s ? static_ca
 GMFN(sprite_get_bbox_right) { auto* s = spr(rt, I(0)); return Value(s ? static_cast<double>(s->marginRight) : 0.0); }
 GMFN(sprite_get_bbox_top) { auto* s = spr(rt, I(0)); return Value(s ? static_cast<double>(s->marginTop) : 0.0); }
 GMFN(sprite_get_bbox_bottom) { auto* s = spr(rt, I(0)); return Value(s ? static_cast<double>(s->marginBottom) : 0.0); }
-GMFN(background_exists) {
-    int b = I(0);
-    return boolV(b >= 0 && static_cast<size_t>(b) < rt.dw.backgrounds.size());
-}
 GMFN(background_get_width) { int w, h; rt.gfx->backgroundSize(I(0), w, h); return Value(static_cast<double>(w)); }
 GMFN(background_get_height) { int w, h; rt.gfx->backgroundSize(I(0), w, h); return Value(static_cast<double>(h)); }
 // Asset name getters: GameMaker returns "<undefined>" for an index that isn't an asset, and
@@ -1069,10 +1065,7 @@ GMFN(path_start) {
     return Value();
 }
 GMFN(path_end) {
-    if (self) {
-        self->pathIndex = -1;
-        self->setHVSpeed(0, 0);
-    }
+    if (self) self->pathIndex = -1;
     return Value();
 }
 GMFN(path_exists) { return boolV(rt.pathAt(I(0)) != nullptr); }
@@ -1112,7 +1105,7 @@ void registerInstanceBuiltins(Runner& rt) {
     GMREG(sprite_exists); GMREG(sprite_get_width); GMREG(sprite_get_height); GMREG(sprite_get_number);
     GMREG(sprite_get_xoffset); GMREG(sprite_get_yoffset); GMREG(sprite_get_name); GMREG(sprite_get_bbox_left);
     GMREG(sprite_get_bbox_right); GMREG(sprite_get_bbox_top); GMREG(sprite_get_bbox_bottom);
-    GMREG(background_exists); GMREG(background_get_width); GMREG(background_get_height); GMREG(background_get_name);
+    GMREG(background_get_width); GMREG(background_get_height); GMREG(background_get_name);
     GMREG(tileset_get_name); GMREG(font_get_name); GMREG(path_get_name); GMREG(shader_get_name);
     GMREG(timeline_get_name);
     GMREG(layer_tile_create); GMREG(layer_tile_destroy); GMREG(layer_tile_exists); GMREG(layer_tile_x);

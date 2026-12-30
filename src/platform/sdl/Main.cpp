@@ -300,6 +300,7 @@ int runOnce(int argc, char** argv) {
         rt = std::make_unique<Runner>(*dw, platform, opt.gameDir, saveDir);
         rt->parameters = params;
         rt->glES = gles;
+        rt->builtinsFirst = opt.builtinsFirst;
         rt->debugTrace = opt.trace;
         rt->fixedClock = opt.fast;  // no frame limiter: game time instead of wall time, for repeatable runs
         if (opt.seed >= 0) {

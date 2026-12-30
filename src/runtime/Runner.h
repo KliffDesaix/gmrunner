@@ -271,6 +271,7 @@ public:
     // As findHandler, but a collision event also matches the parents of the object `subtype`
     // names; `subtype` becomes the object of the event found.
     const Handler* findEvent(int32_t object, uint32_t type, uint32_t& subtype) const;
+    std::vector<Instance*> snapshot();  // the instances there are now, for running an event of all
     bool performEvent(Instance* inst, uint32_t type, uint32_t subtype, Instance* other = nullptr);
     // Asynchronous events (Async - HTTP 62, Dialog 63, Save/Load 72, ...): queued with the
     // contents of their async_load ds_map and dispatched after Begin Step.
@@ -309,6 +310,11 @@ public:
     std::vector<int32_t> roomCameras;  // the cameras the current room created for its views
     int32_t defaultCamera = -1;        // camera_get_default: covers the room when views are off
     int32_t activeCamera = -1;         // camera_get_active: the camera being drawn through
+    // Surfaces are drawn to through the default camera, set to cover them (GameMaker Studio 2 on). The
+    // camera active before comes back as it was, changes made to it in between are lost.
+    void enterSurface(int width, int height);
+    void leaveSurface();
+    std::vector<std::pair<int32_t, Camera>> camerasBefore;
     int32_t createCamera(const Camera& c);
     std::unordered_map<int32_t, std::array<int32_t, 8>> roomCameraSet;  // room_set_camera for other rooms
     std::vector<Layer> layers;
@@ -432,6 +438,7 @@ public:
     mutable double clockMs_ = 0;  // fixedClock time
     bool debugTrace = false;
     bool glES = false;
+    bool builtinsFirst = false;  // the tests' --builtins-first
     // --fast testing: current_time / get_timer advance one frame per step, and 1 us per read so
     // games that busy-wait on the clock (hit-stop freezes) still get out of the loop.
     bool fixedClock = false;
@@ -464,7 +471,6 @@ private:
     void sweepDestroyed();
     void debugDump();
     void freeInstance(Instance* inst);
-    std::vector<Instance*> snapshot();
     std::vector<Instance*> roomEventOrder();
 
     double startTime_ = 0;

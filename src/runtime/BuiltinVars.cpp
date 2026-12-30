@@ -180,7 +180,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_os_type: return Value(0.0);  // os_windows: the game was built for it
         case BV_os_device: return Value(0.0);
         case BV_debug_mode: return boolV(false);
-        case BV_cursor_sprite: return Value(-1.0);
+        case BV_cursor_sprite: return Value(static_cast<double>(rt.gfx->cursorSprite));
         case BV_error_occurred: return Value::boolean(false);
         case BV_error_last: return Value("");
         case BV_show_score: case BV_show_lives: case BV_show_health: case BV_secure_mode: return Value::boolean(false);
@@ -292,6 +292,15 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
     return Value(0.0);
 }
 
+// lives and health: at 0 or below for the first time, every instance's No More Lives (Health) event runs.
+static void ranOut(Runner& rt, double& variable, double value, uint32_t event) {
+    bool now = variable > 0 && value <= 0;
+    variable = value;
+    if (!now) return;
+    for (Instance* i : rt.snapshot())
+        if (Runner::live(i) && rt.findHandler(i->object, EV_OTHER, event)) rt.performEvent(i, EV_OTHER, event);
+}
+
 void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value v, Value* args, int argc) {
     double d = v.num();
     static const int32_t traced = [] {
@@ -312,7 +321,7 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
         case BV_ystart: self->ystart = d; return;
         case BV_hspeed: self->setHVSpeed(d, self->vspeed); return;
         case BV_vspeed: self->setHVSpeed(self->hspeed, d); return;
-        case BV_speed: self->setSpeedDir(d, self->direction); return;
+        case BV_speed: self->setSpeed(d); return;
         case BV_direction: self->setSpeedDir(self->speed, d); return;
         case BV_friction: self->friction = d; return;
         case BV_gravity: self->gravity = d; return;
@@ -420,9 +429,9 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
         case BV_view_enabled: rt.viewsEnabled = v.truthy(); return;
         case BV_view_current: return;
         case BV_score: rt.score = d; return;
-        case BV_lives: rt.lives = d; return;
-        case BV_health: rt.health = d; return;
-        case BV_cursor_sprite: return;
+        case BV_lives: ranOut(rt, rt.lives, d, OTHER_NO_LIVES); return;
+        case BV_health: ranOut(rt, rt.health, d, OTHER_NO_HEALTH); return;
+        case BV_cursor_sprite: rt.gfx->cursorSprite = v.toInt(); return;
         default: break;
     }
     if (id >= BV_background_visible && id <= BV_background_blend) {

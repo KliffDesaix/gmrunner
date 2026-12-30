@@ -114,7 +114,11 @@ fresh `--save-dir`) for VM errors on the normal game paths.
   every room creates one camera per view (destroyed when a non-persistent room ends; a
   persistent room keeps its own), `camera_create` cameras live until `camera_destroy`, and only
   cameras of visible views follow their target. The active camera is set while a view draws
-  (the default camera when views are off) and is -1 outside the room's draw.
+  (the default camera when views are off) and is -1 outside the room's draw. Drawing to a surface goes
+  through the default camera, set to cover the surface; the camera active before comes back as it was.
+- GameMaker: Studio 1's 3D mode (`d3d_start`) looks at each view and surface in perspective from as far
+  away as it is wide, with y pointing up; each instance draws at the z of its depth. Room backgrounds
+  come first and are behind everything, and the screen and GUI are flat again.
 - Without an audio device (`--mute`, headless, smoke tests) each step mixes one frame of audio
   and drops it, so track positions and `audio_is_playing` advance; music-synced cutscenes
   (an intro cutscene seen in testing) otherwise wait forever.

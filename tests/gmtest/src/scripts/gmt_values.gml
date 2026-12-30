@@ -21,6 +21,28 @@ function gmt_values() {
     gmt_check("type.name_of_instance", function() { return typeof(id); });
     gmt_check("type.name_of_ptr", function() { return typeof(ptr(gmt_v(1))); });
     gmt_check("type.is_real", function() { return [is_real(1), is_real("1"), is_real(true), is_real(int64(1)), is_real(NaN)]; });
+    gmt_check("type.is_numeric_ref", function() { return [is_numeric(spr_box), is_real(spr_box), is_numeric(obj_wall), is_real(id), is_numeric(self)]; });
+    gmt_check("type.is_numeric_kinds", function() {
+        var _i = instance_create_depth(0, 0, 0, obj_base), _l = ds_list_create(), _s = surface_create(4, 4), _c = camera_create(), _o = _i, _r;
+        _r = [is_numeric(id), is_numeric(_i), is_numeric(_i.id), is_numeric(_l), is_numeric(_s), is_numeric(_c), is_numeric(other), is_numeric(noone), is_numeric(all), is_numeric(layer), is_numeric(asset_get_index("obj_wall")), is_numeric(room)];
+        with (_i) array_push(_r, is_numeric(self), is_numeric(id), typeof(self), is_struct(self), is_real(self));
+        ds_list_destroy(_l); surface_free(_s); camera_destroy(_c); instance_destroy(_i);
+        return _r;
+    });
+    gmt_check("speed.same", function() {
+        var _i = instance_create_depth(0, 0, 0, obj_base), _r = [];
+        _i.hspeed = 3; _i.vspeed = -4; _i.speed = 5; array_push(_r, _i.direction, _i.hspeed, _i.vspeed);
+        _i.direction = _i.direction; array_push(_r, _i.direction, _i.hspeed, _i.vspeed);
+        _i.speed = 7; _i.speed = 5; array_push(_r, _i.direction, _i.hspeed, _i.vspeed);
+        instance_destroy(_i);
+        return gmt_nums(_r);
+    });
+    gmt_check("type.instance_assets", function() {
+        var _i = instance_create_depth(0, 0, 0, obj_base), _all = function(_i) { return [typeof(_i.sprite_index), typeof(_i.mask_index), typeof(_i.object_index), typeof(_i.path_index), typeof(_i.timeline_index), typeof(_i.layer), typeof(_i.id), is_numeric(_i.sprite_index)]; }, _r = [_all(_i)];
+        _i.sprite_index = spr_mid; _i.mask_index = spr_box; array_push(_r, _all(_i)); _i.sprite_index = 1; _i.mask_index = -1; array_push(_r, _all(_i));
+        instance_destroy(_i);
+        return _r;
+    });
     gmt_check("type.is_numeric", function() { return [is_numeric(1), is_numeric("1"), is_numeric(true), is_numeric(int64(1)), is_numeric(undefined)]; });
     gmt_check("type.is_bool", function() { return [is_bool(true), is_bool(1), is_bool(1 > 0), is_bool(!0), is_bool(bool(5)), is_bool(true && 1)]; });
     gmt_check("type.is_integers", function() { return [is_int64(int64(1)), is_int64(1), is_int32(1), is_int64(int64(1) + 1), is_int64(1 << 2), is_int64(5 & 3), is_int64(7 div 2)]; });

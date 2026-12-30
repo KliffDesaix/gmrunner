@@ -89,6 +89,7 @@ bool parseArgs(int argc, char** argv, RunOptions& opt, std::vector<std::string>&
         else if (a == "--stats") opt.stats = true;
         else if (a == "--capture-screen") opt.screenCapture = true;
         else if (a == "--gles") opt.gles = true;
+        else if (a == "--builtins-first") opt.builtinsFirst = true;
         else if (a == "--check") opt.check = true;
         else if (a == "--smoke") opt.smoke = true;
         else if (a == "--smoke-boot") opt.smokeBoot = atol(next().c_str());

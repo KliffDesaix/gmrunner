@@ -164,6 +164,8 @@ struct Instance {
     // GameMaker keeps speed/direction and hspeed/vspeed in sync.
     void setHVSpeed(double h, double v);
     void setSpeedDir(double s, double d);
+    // Assigning the speed it already has leaves hspeed, vspeed and direction exactly as they are.
+    void setSpeed(double s) { if (speed != static_cast<float>(s)) setSpeedDir(s, direction); }
     void addSpeed(double dir, double amount);  // motion_add / gravity
 };
 

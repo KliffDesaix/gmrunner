@@ -26,6 +26,8 @@ void registerInputBuiltins(Runner& rt);
 void registerFileBuiltins(Runner& rt);
 void registerParticleBuiltins(Runner& rt);
 void registerActionBuiltins(Runner& rt);
+void registerD3dBuiltins(Runner& rt);
+void registerStudio1Builtins(Runner& rt);
 
 // Geometry helpers shared between libraries (Collision.cpp).
 double pathLength(const Runner& rt, int32_t index);
@@ -114,6 +116,12 @@ inline bool argB(Value* args, int argc, int i, bool def = false) { return i < ar
 inline std::string argS(Value* args, int argc, int i) { return i < argc ? args[i].toString() : std::string(); }
 inline uint32_t argC(Value* args, int argc, int i, uint32_t def = 0xFFFFFF) {
     return i < argc ? static_cast<uint32_t>(args[i].toInt64()) & 0xFFFFFF : def;
+}
+
+// Calls another built-in, for functions that only put it differently.
+inline Value callBuiltin(Runner& rt, Instance* self, Instance* other, const char* name, std::vector<Value> args) {
+    BuiltinFn fn = rt.vm.findBuiltin(name);
+    return fn ? fn(rt, self, other, static_cast<int>(args.size()), args.data()) : Value();
 }
 
 #define D(i) argD(args, argc, i)

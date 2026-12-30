@@ -384,6 +384,16 @@ function gmt_draw_world() {
         return _r;
     });
     gmt_check("draw.world.matrix", function() { return gmt_pic(24, 24, function() { matrix_set(matrix_world, matrix_build(12, 12, 0, 0, 0, 90, 1, 0.5, 1)); draw_sprite(spr_box, 0, 0, 0); matrix_stack_push(matrix_build(2, 2, 0, 0, 0, 0, 1, 1, 1)); matrix_set(matrix_world, matrix_stack_top()); draw_sprite(spr_white, 0, 0, 0); matrix_stack_pop(); }); });
+    gmt_check("draw.world.surface_camera", function() {
+        var _outer = camera_get_active(), _s = surface_create(20, 10), _r = [_outer == camera_get_default() ? 1 : 0], _look = function(_c) { return gmt_nums([camera_get_view_x(_c), camera_get_view_y(_c), camera_get_view_width(_c), camera_get_view_height(_c), camera_get_view_angle(_c)]); };
+        array_push(_r, _look(_outer)); surface_set_target(_s);
+        var _c = camera_get_active(); array_push(_r, _c == _outer ? 1 : 0, _c == camera_get_default() ? 1 : 0, _look(_c));
+        camera_set_view_pos(_c, 3, 4); camera_apply(_c); array_push(_r, _look(_c)); surface_reset_target();
+        array_push(_r, camera_get_active() == _outer ? 1 : 0, _look(_outer)); surface_free(_s);
+        return _r;
+    });
+    gmt_check("draw.world.surface_moved", function() { return gmt_pic(24, 16, function() { var _c = camera_get_active(); camera_set_view_pos(_c, 4, 2); camera_set_view_size(_c, 12, 8); camera_apply(_c); draw_sprite(spr_box, 0, 6, 4); }); });
+    gmt_check("draw.world.surface_matrix", function() { return gmt_pic(24, 16, function() { var _c = camera_get_active(); camera_set_proj_mat(_c, matrix_build_projection_ortho(12, 8, 1, 32000)); camera_apply(_c); draw_sprite(spr_box, 0, 6, 4); }); });
     gmt_check("draw.world.camera", function() {
         global.cam = camera_create_view(4, 2, 16, 16);
         var _r = [gmt_pic(16, 16, function() { camera_apply(global.cam); draw_sprite(spr_box, 0, 6, 4); }), gmt_pic(32, 16, function() { camera_apply(global.cam); draw_sprite(spr_box, 0, 6, 4); })];

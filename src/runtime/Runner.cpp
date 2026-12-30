@@ -700,6 +700,7 @@ void Runner::loadRoom(int32_t r, bool first) {
             b.hspeed = s.speedX;
             b.vspeed = s.speedY;
             b.stretch = s.stretch;
+            b.alpha = s.alpha;
         }
         backgrounds[i] = b;
     }
@@ -1651,6 +1652,36 @@ void Runner::cameraMatrices(const Camera& c, float* view, float* proj) const {
     for (int i = 0; i < 16; i++) {
         view[i] = static_cast<float>(c.customView ? c.viewMat[i] : v2[i]);
         proj[i] = static_cast<float>(c.customProj ? c.projMat[i] : p2[i]);
+    }
+}
+
+static void cover(Camera& c, double width, double height) {
+    c.x = c.y = c.angle = 0;
+    c.w = width;
+    c.h = height;
+    c.viewSet = c.customView = c.customProj = false;
+}
+
+void Runner::enterSurface(int width, int height) {
+    auto known = [&](int32_t c) { return c >= 0 && static_cast<size_t>(c) < cameras.size() && cameras[c].live; };
+    if (!dw.gen.gms2) return;
+    camerasBefore.push_back({-1, Camera()});
+    if (known(activeCamera)) camerasBefore.back() = {activeCamera, cameras[activeCamera]};
+    if (!known(defaultCamera)) return;
+    cover(cameras[defaultCamera], width, height);
+    activeCamera = defaultCamera;
+}
+
+void Runner::leaveSurface() {
+    if (camerasBefore.empty()) return;
+    auto [id, before] = std::move(camerasBefore.back());
+    camerasBefore.pop_back();
+    if (id < 0) {
+        if (defaultCamera >= 0) cover(cameras[defaultCamera], roomWidth, roomHeight);
+        activeCamera = defaultCamera;
+    } else if (cameras[id].live) {
+        cameras[id] = before;
+        activeCamera = id;
     }
 }
 

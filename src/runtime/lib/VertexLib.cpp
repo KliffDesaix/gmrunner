@@ -666,16 +666,16 @@ GMFN(draw_light_enable) {
     return Value();
 }
 GMFN(draw_light_get_ambient) { return Value(static_cast<double>(g_lights.ambient)); }
-GMFN(draw_light_get) {  // [enabled, type (0 dir / 1 point), x, y, z, range, colour]
+GMFN(draw_light_get) {  // [enabled, type (0 dir / 1 point), x, y, z, range, colour with alpha]
     int i = I(0);
     if (i < 0 || i >= 8) return Value();
     Value arr = Value::newArray();
     GMArray* a = arr.writableArray();
     a->rows.resize(1);
     const float* d = g_lights.dirOrPos[i];
-    a->rows[0] = {Value::boolean(g_lights.on[i]), Value(g_lights.point[i] ? 1.0 : 0.0), Value(double(d[0])),
-                  Value(double(d[1])), Value(double(d[2])), Value(g_lights.point[i] ? double(d[3]) : 0.0),
-                  Value(static_cast<double>(g_lights.color[i]))};
+    a->rows[0] = {Value(g_lights.on[i] ? 1.0 : 0.0), Value(g_lights.point[i] ? 1.0 : 0.0), Value(double(d[0])),
+                  Value(double(d[1])), Value(double(d[2])), Value(g_lights.point[i] ? double(d[3]) : 1.0),
+                  Value(static_cast<double>(g_lights.color[i] | 0xFF000000u))};
     return arr;
 }
 GMFN(texture_set_stage) {  // (sampler index, texture)

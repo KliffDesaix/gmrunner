@@ -67,6 +67,7 @@ struct RunOptions {
     std::string pickerRoot;  // --picker DIR: choose a game folder in DIR on screen
     bool screenCapture = false;
     bool gles = false;  // desktop: request an OpenGL ES 2 context (the console code path)
+    bool builtinsFirst = false;  // prefer the runner's functions to the game's scripts of the same name
     long seed = -1;
     bool check = false;
     bool smoke = false;      // --smoke: run every room headless and report problems
