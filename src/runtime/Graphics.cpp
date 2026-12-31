@@ -876,8 +876,11 @@ void Graphics::drawBackgroundTiled(int bg, double x, double y, double xs, double
 
 void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline, uint32_t c1, uint32_t c2,
                         uint32_t c3, uint32_t c4, double a) {
-    if (x1 > x2) std::swap(x1, x2);
-    if (y1 > y2) std::swap(y1, y2);
+    // (Older versions extend the second corner, whichever that is: swapped corners lose a pixel.)
+    if (rt_.dw.gen.plainShapes || outline) {
+        if (x1 > x2) std::swap(x1, x2);
+        if (y1 > y2) std::swap(y1, y2);
+    }
     uint32_t c[4] = {packColor(c1, a), packColor(c2, a), packColor(c3, a), packColor(c4, a)};
     const double end = rt_.dw.gen.plainShapes ? 0 : 1;
     if (!outline) {
@@ -885,8 +888,16 @@ void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline
         drawQuad(r_.whiteTexture(), px, py, 0, 0, 1, 1, c);
         return;
     }
+    if (!rt_.dw.gen.plainShapes) {
+        // (A line leaves out its last pixel.)
+        drawLine(x1, y1, x2, y1, 1, c1, c2, a);
+        drawLine(x2, y1, x2, y2, 1, c2, c3, a);
+        drawLine(x1, y2, std::floor(x2 + 1), y2, 1, c4, c3, a);
+        drawLine(x1, y1, x1, y2, 1, c1, c4, a);
+        return;
+    }
     // Lines at whole coordinates lie between two pixels; GameMaker's end up in the upper left ones.
-    if (rt_.dw.gen.plainShapes) x1--, y1--, x2--, y2--;
+    x1 = std::ceil(x1) - 1, y1 = std::ceil(y1) - 1, x2 = std::ceil(x2) - 1, y2 = std::ceil(y2) - 1;
     auto bar = [&](double ax, double ay, double bx, double by, uint32_t ca, uint32_t cb) {
         double px[4] = {ax, bx, bx, ax}, py[4] = {ay, ay, by, by};
         const uint32_t cc[4] = {ca, cb, cb, ca};
@@ -910,25 +921,24 @@ void Graphics::drawPolyline(const std::vector<Vertex>& points) {
 
 void Graphics::drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a) {
     const uint32_t c[3] = {c1, c2, c3};
-    if (outline && !rt_.dw.gen.plainShapes) {
-        for (int i = 0; i < 3; i++) {
-            int k = (i + 1) % 3;
-            drawLine(xy[i * 2], xy[i * 2 + 1], xy[k * 2], xy[k * 2 + 1], 1, c[i], c[k], a);
-        }
-        return;
-    }
+    const double shift = outline ? shapeShift() : 0;
     primitiveBegin(outline ? 3 : 4);
-    for (int i = 0; i < (outline ? 4 : 3); i++) primitiveVertex(xy[i % 3 * 2], xy[i % 3 * 2 + 1], c[i % 3], a);
+    for (int i = 0; i < (outline ? 4 : 3); i++) primitiveVertex(xy[i % 3 * 2] + shift, xy[i % 3 * 2 + 1] + shift, c[i % 3], a);
     primitiveEnd();
 }
 
+double Graphics::shapeShift() const { return rt_.dw.gen.plainShapes ? 0 : 0.01; }
+
 void Graphics::drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a) {
-    if (rt_.dw.gen.plainShapes && width == 1) {
-        auto at = [&](double x, double y, uint32_t c) { return Vertex{static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a), 0, 0}; };
+    const double shift = shapeShift();
+    x1 += shift, y1 += shift, x2 += shift, y2 += shift;
+    if (width == 1) {
+        auto at = [&](double x, double y, uint32_t c) {
+            return Vertex{static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a), 0, 0};
+        };
         drawPolyline({at(x1, y1, c1), at(x2, y2, c2)});
         return;
     }
-    if (!rt_.dw.gen.plainShapes) x1 += 0.5, y1 += 0.5, x2 += 0.5, y2 += 0.5;
     double dx = x2 - x1, dy = y2 - y1, len = std::sqrt(dx * dx + dy * dy);
     double nx, ny;
     if (len < 1e-9) {
@@ -956,10 +966,11 @@ void Graphics::drawEllipse(double x1, double y1, double x2, double y2, bool outl
     uint32_t inner = packColor(c1, a), outer = packColor(c2, a);
     r_.setTexture(r_.whiteTexture());
     std::vector<Vertex> v;
-    if (outline && rt_.dw.gen.plainShapes) {
+    if (outline) {
+        const double shift = shapeShift();
         for (int i = 0; i <= n; i++) {
             double t = 2 * M_PI * i / n;
-            v.push_back({static_cast<float>(cx + rx * std::cos(t)), static_cast<float>(cy + ry * std::sin(t)), 0, outer, 0, 0});
+            v.push_back({static_cast<float>(cx + rx * std::cos(t) - shift), static_cast<float>(cy + ry * std::sin(t) + shift), 0, outer, 0, 0});
         }
         drawPolyline(v);
         return;
@@ -968,18 +979,19 @@ void Graphics::drawEllipse(double x1, double y1, double x2, double y2, bool outl
         double t0 = 2 * M_PI * i / n, t1 = 2 * M_PI * (i + 1) / n;
         double ax = cx + rx * std::cos(t0), ay = cy + ry * std::sin(t0);
         double bx = cx + rx * std::cos(t1), by = cy + ry * std::sin(t1);
-        if (outline) {
-            drawLine(ax - 0.5, ay - 0.5, bx - 0.5, by - 0.5, 1, c2, c2, a);
-        } else {
-            v.push_back({static_cast<float>(cx), static_cast<float>(cy), 0, inner, 0, 0});
-            v.push_back({static_cast<float>(ax), static_cast<float>(ay), 0, outer, 0, 0});
-            v.push_back({static_cast<float>(bx), static_cast<float>(by), 0, outer, 0, 0});
-        }
+        v.push_back({static_cast<float>(cx), static_cast<float>(cy), 0, inner, 0, 0});
+        v.push_back({static_cast<float>(ax), static_cast<float>(ay), 0, outer, 0, 0});
+        v.push_back({static_cast<float>(bx), static_cast<float>(by), 0, outer, 0, 0});
     }
-    if (!v.empty()) r_.add(Renderer::TRIANGLES, v.data(), static_cast<int>(v.size()));
+    r_.add(Renderer::TRIANGLES, v.data(), static_cast<int>(v.size()));
 }
 
-void Graphics::drawPoint(double x, double y, uint32_t c, double a) { drawRect(x, y, x, y, true, c, c, c, c, a); }
+void Graphics::drawPoint(double x, double y, uint32_t c, double a) {
+    if (rt_.dw.gen.plainShapes) return drawRect(x, y, x, y, true, c, c, c, c, a);
+    primitiveBegin(1);  // pr_pointlist
+    primitiveVertex(x + shapeShift(), y + shapeShift(), c, a);
+    primitiveEnd();
+}
 
 // ---------------------------------------------------------------------------------------------
 // Particle shapes. Alpha masks approximating GameMaker's built-in images: the same sizes,
@@ -1709,6 +1721,7 @@ bool Graphics::surfaceResetTarget() {
 
 // surface_copy: written, not blended. As GameMaker does it, it is a drawing like any other, without
 // shader, blending and depth test: the colour mask, fog, culling, stencil and world matrix count.
+// (Up to 2023.8 it blends with the current blend mode, even when blending is off.)
 void Graphics::surfaceCopy(int dest, int x, int y, int src) {
     if (surfaceExists(src)) surfaceCopyPart(dest, x, y, src, 0, 0, surfaceWidth(src), surfaceHeight(src));
 }
@@ -1776,7 +1789,7 @@ void Graphics::surfaceCopyPart(int dest, int x, int y, int src, int left, int to
     bool ab = alphaBlend_;
     int shd = shader_;
     r_.setShader(-1);
-    setAlphaBlend(false);
+    setAlphaBlend(rt_.dw.gen.blendedCopies);
     r_.setDepth(false, false, zFunc_);
     drawTexRect(r_.targetTexture(st), sw, sh, left, top, w, h, 0, 0, w, h, x, y, 1, 1, 0, 0xFFFFFF, 1);
     r_.setDepth(zTest_, zWrite_, zFunc_);

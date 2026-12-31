@@ -6,6 +6,7 @@ try.throw_in_catch = co2
 try.return_in_try = returned
 try.return_in_try_finally = finally ran
 try.from_function = deep
+try.finally_in_function = adeepf
 try.throw_struct = 7
 try.error_is_struct = 1
 try.error_has_message = 1
@@ -1188,6 +1189,12 @@ draw.shape.roundrect_outline = "......aaaaaaaaaa......../...aaa..........aaa....
 draw.shape.arrow = "......................../......................../......................../......................../......................../......................../......................../......................../......................../............a.........../............aaaa......../..aaaaaaaaaaaaaaaaaa..../............aaaaaaa...../............aaaa......../............a.........../......................../......................../......................../......................../......................../......................../......................../......................../......................../ affffffff"
 draw.shape.button = "aaaaaaaaaaaaaaaaaaaaaaaa/abbbbbbbbbbbbbbbbbbaaaaa/abbbbbbbbbbbbbbbaaaaaaaa/abbbbbbbbbbbbbbbbbaaaaaa/abbbbbbbbbbbbbbbbbaaaaaa/abbbbbbbbbbbbbbbbbaaaaaa/abbbbbbbbbbbbbbbbbaaaaaa/abbbbaaaaaaaaaaaaaaaaaaa/abaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaabaaaa/aaaaaaaaaaaaaaaaabbbaaaa/aaabbbbbbbbbbbbbbbbbaaaa/aaabbbbbbbbbbbbbbbbbaaaa/aaabbbbbbbbbbbbbbbbbaaaa/aaabbbbbbbbbbbbbbbbbaaaa/aaabbbbbbbbbbbbbbbbbaaaa/aaaabbbbbbbbbbbbbbbbaaaa/aabbbbbbbbbbbbbbbbbbaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaa/ a808080ff bffffffff"
 draw.shape.healthbar = "aaaaaaaaaaaaaaaaaaaaaaaaaaaa../abbbbbbbbbbaaaaaaaaaaaaaaaaa../abbbbbbbbbbaaaaaaaaaaaaaaaaa../abbbbbbbbbbaaaaaaaaaaaaaaaaa../abbbbbbbbbbaaaaaaaaaaaaaaaaa../aaaaaaaaaaaaaaaaaaaaaaaaaaaa../............................../............................../............................../.cccccccdddddddddddddddddddd../.cccccccdddddddddddddddddddd../.cccccccdddddddddddddddddddd../.cccccccdddddddddddddddddddd../.cccccccdddddddddddddddddddd../............................../............................../............................../............................../............................../.eeeeeeee...................../.eeeeeeee...................../.eeeeeeee...................../.eeeeeeee...................../............................../ a000000ff b996600ff c0000ffff d40c000ff e808000ff"
+draw.shape.rectangle_outlines = "......................../......................../.aaaaaaaa...aaaaaaa...../.a......a...a.....a...../.a......a...a.....a...../.a......a...a.....a...../.a......a...aaaaaaa...../.a......a.............../.a......a.......aaaaa.../.a......a....a........../.a......a.............../.aaaaaaaa.............../......................../......................../......................../......................../ affffffff"
+draw.shape.rectangle_fractions = "......................../.........aaa............/.aaaaa...aaa............/.aaaaa...aaa............/.aaaaa................../.aaaaa................../......................../......................../......................../.aaaaa................../.aaaaa................../.aaaaa................../.aaaaa................../.aaaaa................../......................../......................../ affffffff"
+draw.shape.lines_steep = "......................../......................../..a.....a.............../..a.....a.............../..a.....a........aaa..../..a.....a......aa......./..a.....a...aaa........./..a......a............../...a.....a............../...a.....a............../...a.....a............../...a......a............./...a......a............./...a......a........aa.../....a.....a......aa...../....a.....a.....a......./....a......a..aa......../....a......aaa........../....a......a............/....a......a............/.....................a../...............aaaaa.a../......................../......................../ affffffff"
+draw.shape.lines_fractions = "......................../.aaaaaaaa.............../............a.........../.aaaaaaaaa...aa........./...............a......../..a.............aa....../..a..a............a...../..a..a.............aa.../..a..a................../..a..a................../..a..a................../..a..a................../......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../......................../ affffffff"
+draw.shape.points = "a.........../...a.a.b..../............/............/..........a./............/ affffffff bff0000ff"
+draw.shape.circles_small = "......................../............aaaa......../..aa...aaa.a....a.aaaaa./..aa..aaaa.a....a.a...a./.......aaa.a....aa....a./...........a....a.a...a./............aaaa..aa.aa./.....bb.............a.../....bccb................/....bccb................/.....bb................./......................../ affffffff b3400cbff ca5005aff"
 draw.shape.primitives = "......................../.aaaaaaaa...bbbbbbbbbc../.aaaaaaa....bbbbbbbbde../.aaaaaa.....bbbbbbfghi../.aaaaa......bbbbbjklmn../.aaaa.......bbbbopqrst../.aaa........bbuvwxyzAB../.aa.........bCDEFGHIJK../.a....................../......................../......................../.............aaaaaaaa.../.LLLLLLLLL..........a.../..LLLLLLLL..........a.../...LLLLLLL..........a.../....LLLLLL..........a.../.....LLLLL..........a.../.....LLLLL..........a.../......LLLL..........a.../.......LLL..a.......a.../........LL............../.........L....a........./......................../......................../ affffffff bff0000ff cfc0000fa df70000ef eea0000d7 ffe0000fd gf10000e4 he40000cd id80000b6 jf90000f2 kec0000da ldf0000c3 md20000ad nc5000099 of30000e8 pe60000d0 qda0000ba rcd0000a4 sc0000090 tb300007e ufa0000f6 vee0000dd we10000c6 xd40000b0 yc700009c zba000088 Aae000076 Ba1000065 Cf50000eb De80000d3 Edb0000bd Fcf0000a7 Gc2000093 Hb5000080 Ia800006f J9b00005f K8f000050 L0000ffff"
 draw.shape.textured = "..................../.aaaaaaaaaaaaaaaa.../.aaaaaaaaaaaaaaab.../.aaaaaaaaaaaaaabc.../.aaaaaaaaaaaaabcd.../.aaaaaaaaaaaabcde.../.aaaaaaaaaaabcdef.../.aaaaaaaaaabcdefg.../.aaaaaaaaabcdefgh.../.aaaaaaaabcdefghi.../.aaaaaaabcdefghij.../.aaaaaabcdefghijk.../.aaaaabcdefghijkl.../.aaaabcdefghijklm.../.aaabcdefghijklmn.../.aabcdefghijklmno.../.abcdefghijklmnop.../..................../..................../..................../ a0000ffff b0000efff c0000dfff d0000cfff e0000bfff f0000afff g00009fff h00008fff i000080ff j000070ff k000060ff l000050ff m000040ff n000030ff o000020ff p000010ff"
 draw.shape.vertex_buffer = "............/.aaaaaaa..../.aaaaaa...../.aaaaa....../.aaaa......./.aaa......../.aa........./.a.......a../........aa../.......aaa../............/............/ a00ffffff"
@@ -1229,6 +1236,10 @@ draw.copy.whole.stencil = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaa
 draw.copy.whole.matrix = "aaaaaaaaaa/aaaaabbbcc/aaaaabbbcc/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.whole.colour = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.whole.blend = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.blend_off = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.blend_add = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.blend_replace = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.whole.blend_alpha = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.whole.filter = "aaaaaaaaaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aabbbcccaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.part.plain = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.part.mask = "aaaaaaaaaa/aaaaaaaaaa/abbbbaaaaa/abbbbaaaaa/abbbbaaaaa/aaaaaaaaaa/ a0000ff7f bff00007f"
@@ -1243,6 +1254,10 @@ draw.copy.part.stencil = "aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa
 draw.copy.part.matrix = "aaaaaaaaaa/aaaaaaaaaa/aaaabbccaa/aaaaaaaaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.part.colour = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.part.blend = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.blend_off = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.blend_add = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.blend_replace = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
+draw.copy.part.blend_alpha = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.part.filter = "aaaaaaaaaa/aaaaaaaaaa/abbccaaaaa/abbccaaaaa/abbccaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
 draw.copy.buffer.plain = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
 draw.copy.buffer.mask = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
@@ -1257,6 +1272,10 @@ draw.copy.buffer.stencil = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbb
 draw.copy.buffer.matrix = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
 draw.copy.buffer.colour = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
 draw.copy.buffer.blend = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.blend_off = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.blend_add = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.blend_replace = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
+draw.copy.buffer.blend_alpha = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
 draw.copy.buffer.filter = "aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/aaaaabbbbb/ aff0000ff bffff0040"
 draw.copy.place.outside = "abbbcccccc/abbbcccccc/abbbcccccc/cccccccccc/cccccccaaa/cccccccaaa/ aff0000ff bffff003f c0000ff7f"
 draw.copy.place.half = "abbbcccaaa/abbbcccaaa/abbbcccaaa/abbbcccaaa/aaaaaaaaaa/aaaaaaaaaa/ a0000ff7f bff0000ff cffff003f"
@@ -1580,20 +1599,19 @@ net.web_send = [6, 3, 5, 4, 2, 5]
 net.buffer_after_event = bool 0
 net.big = 40012
 net.non_blocking = bool 1
-net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 "]
-net.seen.late = ["id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
+net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 ", "id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
 net.seen.raw_client = ["buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 size=2 type=3 "]
-net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=46835 port=26511 socket=1 type=1 "]
+net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58875 port=26511 socket=1 type=1 "]
 net.seen.raw_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 server=1 size=6 type=3 "]
 net.seen.refused = []
-net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=47091 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47091 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=47859 port=26510 socket=1 type=1 "]
+net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=59131 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=59131 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=59899 port=26510 socket=1 type=1 "]
 net.seen.server_peer = ["buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=3 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=6 type=3 ", "buffer=7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 tell 0 size 40000 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=40000 type=3 "]
 net.seen.udp = ["buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=127.0.0.1 port=some size=4 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=127.0.0.1 port=some size=6 type=3 "]
 net.seen.web = ["id=1 ip=::ffff:127.0.0.1 port=26513 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 size=4 type=3 "]
 net.seen.web_raw = ["id=1 ip=::ffff:127.0.0.1 port=26514 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 size=5 type=3 ", "buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 size=2 type=3 "]
-net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=47347 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47347 port=26514 socket=1 type=2 "]
+net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=59387 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=59387 port=26514 socket=1 type=2 "]
 net.seen.web_raw_server_peer = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 server=10 size=5 type=3 ", "buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 server=10 size=3 type=3 "]
-net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=47603 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47603 port=26513 socket=1 type=2 "]
+net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=59643 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=59643 port=26513 socket=1 type=2 "]
 net.seen.web_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 server=9 size=6 type=3 "]
 save.returns = undefined
 save.exists = 1

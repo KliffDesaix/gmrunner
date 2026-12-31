@@ -18,3 +18,14 @@ collide.tiles.shapes: the same
 collide.tiles.result: the same
 collide.tiles.disc: the same
 move.collide: the same
+draw.shape.rectangle_colour: colours between two corners come out one step (of 255) away
+draw.s1.back.gradient0: the same
+draw.s1.back.gradient1: the same
+draw.s1.back.gradient3: the same
+draw.s1.back.gradient4: the same
+draw.s1.back.gradient5: the same
+draw.s1.back.copy: the same, in the gradient it copies
+draw.sprite.duplicate: sprite_merge only took duplicated sprites; gmRunner takes any in every game
+draw.text.font_info: gmRunner tells about the effects of newer versions as well
+draw.clear.stencil: the functions came later; gmRunner has them in every game
+draw.clear.scissor: the same

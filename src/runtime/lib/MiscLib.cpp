@@ -336,9 +336,15 @@ static void roundRect(Runner& rt, double x1, double y1, double x2, double y2, do
             pts.push_back({cxs[c] + std::cos(a) * rx, cys[c] + std::sin(a) * ry});
         }
     if (outline) {
+        // Straight sides at whole coordinates lie between two pixels: older versions fill the outer ones.
+        const double shift = G.shapeShift(), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        for (auto& p : pts) {
+            p.first += p.first < cx ? -shift : shift;
+            p.second += p.second < cy ? -shift : shift;
+        }
+        pts.push_back(pts[0]);
         G.primitiveBegin(3);  // pr_linestrip
         for (auto& p : pts) G.primitiveVertex(p.first, p.second, c2, G.alpha);
-        G.primitiveVertex(pts[0].first, pts[0].second, c2, G.alpha);
     } else {
         G.primitiveBegin(6);  // pr_trianglefan
         G.primitiveVertex((x1 + x2) / 2, (y1 + y2) / 2, c1, G.alpha);

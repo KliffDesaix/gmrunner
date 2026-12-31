@@ -132,6 +132,8 @@ void DataWin::parse() {
     gen.exactCollisions = hasChunk("FEAT") && !(options.flags & OPT_COLLISION_COMPAT);
     gen.wholePixelShapes = gen.exactCollisions && !hasChunk("UILR");  // (see also parseSPRT)
     gen.gm2026 = hasChunk("UILR") && gen.builtAt >= 1779753600;  // 26 May 2026
+    // 2023.11 came out on 4 December 2023; from 2023.2 on only the day tells what came before it.
+    gen.blendedCopies = gen.gms2 && !hasChunk("UILR") && (!hasChunk("PSEM") || gen.builtAt < 1701648000);
     gen.plainShapes = hasChunk("UILR") && !(options.flags & OPT_LEGACY_SHAPES);
     if (hasChunk("TXTR")) withChunk("TXTR", [&] { parseTXTR(at("TXTR").offset, at("TXTR").size); });
     if (hasChunk("TGIN")) withChunk("TGIN", [&] { parseTGIN(at("TGIN").offset); });

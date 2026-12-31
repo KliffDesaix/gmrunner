@@ -3,6 +3,10 @@ function gmt_thrower(_v) {
     throw _v;
 }
 
+function gmt_finally_in_function() {
+    try { gmt_thrower("deep"); } finally { global.gmt_flag = "finally in function"; }
+}
+
 function gmt_return_in_try() {
     global.gmt_flag = "unset";
     try {
@@ -51,6 +55,10 @@ function gmt_language() {
     _log = "";
     try { gmt_thrower("deep"); } catch (_e) { _log = string(_e); }
     gmt_log("try.from_function", _log);
+
+    _log = "";
+    try { _log += "a"; gmt_finally_in_function(); _log += "b"; } catch (_e) { _log += string(_e); }
+    gmt_log("try.finally_in_function", _log + (global.gmt_flag == "finally in function" ? "f" : ""));
 
     try { throw { code: 7 }; } catch (_e) { gmt_log("try.throw_struct", _e.code); }
 

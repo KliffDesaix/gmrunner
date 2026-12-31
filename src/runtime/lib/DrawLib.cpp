@@ -258,6 +258,8 @@ GMFN(draw_arrow) {  // (x1, y1, x2, y2, size): a line with a filled head at (x2,
     size = std::min(size, d);
     double xx = size * (x2 - x1) / d, yy = size * (y2 - y1) / d;
     G.drawLine(x1, y1, x2, y2, 1, G.color, G.color, G.alpha);
+    x2 += G.shapeShift();
+    y2 += G.shapeShift();
     G.primitiveBegin(4);
     G.primitiveVertex(x2 - xx - yy / 3, y2 - yy + xx / 3, G.color, G.alpha);
     G.primitiveVertex(x2, y2, G.color, G.alpha);

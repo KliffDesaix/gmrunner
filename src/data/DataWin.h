@@ -36,6 +36,8 @@ struct GeneralInfo {
     // Shapes at their plain coordinates (GameMaker LTS 2026 without "legacy primitive drawing")
     // instead of whole pixels with both corners included.
     bool plainShapes = false;
+    // surface_copy blends as any drawing does instead of overwriting (GameMaker Studio 2 up to 2023.8).
+    bool blendedCopies = false;
     // GameMaker 2026 or newer. Nothing in the file tells it from 2024.14 but the day the game was built:
     // before 2026 came out it can't be one, after that it is taken for one.
     bool gm2026 = false;

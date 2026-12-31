@@ -184,6 +184,9 @@ public:
                   uint32_t c4, double a);
     void drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a);
     void drawEllipse(double x1, double y1, double x2, double y2, bool outline, uint32_t c1, uint32_t c2, double a);
+    // Lines at whole coordinates lie between two pixels. Older versions move shapes a little, so that
+    // those end up in the lower right ones.
+    double shapeShift() const;
     void drawPoint(double x, double y, uint32_t c, double a);
     void drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a);
     void drawPolyline(const std::vector<Vertex>& points);  // one-pixel lines from point to point

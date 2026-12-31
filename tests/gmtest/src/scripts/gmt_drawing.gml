@@ -1,16 +1,17 @@
 // Drawing, read back pixel by pixel. gmt_pic draws on a small surface and gives a letter per
 // pixel, row by row, with the colour (rrggbbaa) of each letter after it.
+// (Errors are passed on by hand: GameMaker 2022 runs a "finally" twice for them, and then loses some.)
 function gmt_pic(_w, _h, _func, _colour = c_black, _alpha = 0) {
     var _s = surface_create(_w, _h), _b = buffer_create(_w * _h * 4, buffer_fixed, 1);
     surface_set_target(_s);
     draw_clear_alpha(_colour, _alpha);
-    try { _func(); }
-    finally {
-        surface_reset_target();
-        gpu_set_blendmode(bm_normal); gpu_set_blendenable(true); gpu_set_colorwriteenable(true, true, true, true); gpu_set_alphatestenable(false); gpu_set_texfilter(false); gpu_set_texrepeat(false);
-        gpu_set_fog(false, c_black, 0, 1); if (gmt_since(2023)) gpu_set_blendequation(bm_eq_add); gpu_set_ztestenable(false); gpu_set_zwriteenable(false); gpu_set_cullmode(cull_noculling);
-        draw_set_colour(c_white); draw_set_alpha(1); draw_set_halign(fa_left); draw_set_valign(fa_top); matrix_set(matrix_world, matrix_build_identity());
-    }
+    var _error = undefined;
+    try { _func(); } catch (_e) { _error = _e; }
+    surface_reset_target();
+    gpu_set_blendmode(bm_normal); gpu_set_blendenable(true); gpu_set_colorwriteenable(true, true, true, true); gpu_set_alphatestenable(false); gpu_set_texfilter(false); gpu_set_texrepeat(false);
+    gpu_set_fog(false, c_black, 0, 1); gmt_if_there(function() { gpu_set_blendequation(bm_eq_add); }); gpu_set_ztestenable(false); gpu_set_zwriteenable(false); gpu_set_cullmode(cull_noculling);
+    draw_set_colour(c_white); draw_set_alpha(1); draw_set_halign(fa_left); draw_set_valign(fa_top); matrix_set(matrix_world, matrix_build_identity());
+    if (!is_undefined(_error)) { surface_free(_s); buffer_delete(_b); throw _error; }
     buffer_get_surface(_b, _s, 0);
     surface_free(_s);
     return gmt_pic_text(_b, _w, _h);
@@ -132,6 +133,12 @@ function gmt_draw_shapes() {
     gmt_check("draw.shape.arrow", function() { return gmt_pic(24, 24, function() { draw_arrow(2, 12, 20, 12, 8); }); });
     gmt_check("draw.shape.button", function() { return gmt_pic(24, 24, function() { draw_button(1, 1, 20, 9, true); draw_button(1, 12, 20, 21, false); }, c_gray, 1); });
     gmt_check("draw.shape.healthbar", function() { return gmt_pic(30, 24, function() { draw_healthbar(1, 1, 28, 6, 40, c_black, c_red, c_lime, 0, true, true); draw_healthbar(1, 9, 28, 14, 75, c_blue, c_red, c_lime, 1, true, false); draw_healthbar(1, 16, 9, 23, 50, c_blue, c_red, c_lime, 3, false, false); }); });
+    gmt_check("draw.shape.rectangle_outlines", function() { return gmt_pic(24, 16, function() { draw_rectangle(9, 12, 2, 3, true); draw_rectangle(12.5, 2.5, 18.25, 6.75, true); draw_rectangle(14, 10, 14, 10, true); draw_rectangle(17, 9, 21, 9, true); }); });
+    gmt_check("draw.shape.rectangle_fractions", function() { return gmt_pic(24, 16, function() { draw_rectangle(1.25, 1.75, 6.25, 5.75, false); draw_rectangle(9.5, 1.5, 12, 4, false); draw_rectangle(16.75, 2.25, 20.5, 2.5, false); draw_rectangle(6, 14, 1, 9, false); draw_rectangle(9, 12, 9, 10, false); }); });
+    gmt_check("draw.shape.lines_steep", function() { return gmt_pic(24, 24, function() { draw_line(2, 2, 5, 20); draw_line(12, 20, 8, 2); draw_line(20, 4, 12, 7); draw_line(12, 18, 21, 13); draw_line(22, 20, 22, 22); draw_line(20, 22, 15, 22); }); });
+    gmt_check("draw.shape.lines_fractions", function() { return gmt_pic(24, 24, function() { draw_line(1.5, 1.5, 9.5, 1.5); draw_line(1.25, 3.75, 9.75, 3.25); draw_line(2.5, 6, 2.5, 12.5); draw_line(5.75, 6.25, 5.25, 12.75); draw_line(12, 12, 12, 12); draw_line(12.5, 2.5, 21.5, 8.5); }); });
+    gmt_check("draw.shape.points", function() { return gmt_pic(12, 6, function() { draw_point(1, 1); draw_point(3.5, 1.5); draw_point(5.25, 1.75); draw_point_colour(7.75, 1.25, c_red); draw_point(0, 4); draw_point(11, 5); }); });
+    gmt_check("draw.shape.circles_small", function() { return gmt_pic(24, 12, function() { draw_circle(3, 3, 1, false); draw_circle(8.5, 3.5, 2, false); draw_circle(14, 4, 3, true); draw_circle(20.5, 4.5, 2.5, true); draw_circle_colour(6, 9, 2, c_red, c_blue, false); }); });
     gmt_check("draw.shape.primitives", function() {
         return gmt_pic(24, 24, function() {
             draw_primitive_begin(pr_trianglelist); draw_vertex(1, 1); draw_vertex(10, 1); draw_vertex(1, 10); draw_primitive_end();
@@ -248,11 +255,15 @@ function gmt_draw_surfaces() {
     surface_free(global.surf);
 }
 
+// Puts back what tests of newer functions changed. gmRunner has those in games of any version.
+function gmt_if_there(_func) { try { _func(); } catch (_e) {} }
+
 // Copies between surfaces under every drawing setting that could get in their way.
 function gmt_copy_reset() {
-    gpu_set_blendmode(bm_normal); gpu_set_blendenable(true); if (gmt_since(2023)) gpu_set_blendequation(bm_eq_add); gpu_set_colorwriteenable(true, true, true, true); gpu_set_alphatestenable(false); gpu_set_alphatestref(0);
+    gpu_set_blendmode(bm_normal); gpu_set_blendenable(true); gmt_if_there(function() { gpu_set_blendequation(bm_eq_add); }); gpu_set_colorwriteenable(true, true, true, true); gpu_set_alphatestenable(false); gpu_set_alphatestref(0);
     gpu_set_fog(false, c_black, 0, 1); gpu_set_ztestenable(false); gpu_set_zwriteenable(false); gpu_set_cullmode(cull_noculling); gpu_set_texfilter(false); gpu_set_texrepeat(false);
-    if (gmt_since(2023)) { gpu_set_depth(0); gpu_set_stencil_enable(false); gpu_set_stencil_func(cmpfunc_always); gpu_set_stencil_ref(0); }
+    gmt_if_there(function() { gpu_set_stencil_enable(false); gpu_set_stencil_func(cmpfunc_always); gpu_set_stencil_ref(0); });
+    gmt_if_there(function() { gpu_set_depth(0); });
     draw_set_colour(c_white); draw_set_alpha(1); matrix_set(matrix_world, matrix_build_identity());
 }
 
@@ -260,8 +271,10 @@ function gmt_copy_reset() {
 function gmt_copied(_func, _state = undefined) {
     global.onto = surface_create(10, 6); surface_set_target(global.onto); draw_clear_alpha(c_blue, 0.5); surface_reset_target();
     var _b = buffer_create(10 * 6 * 4, buffer_fixed, 1);
-    try { if (!is_undefined(_state)) _state(); _func(); }
-    finally { gmt_copy_reset(); }
+    var _error = undefined;
+    try { if (!is_undefined(_state)) _state(); _func(); } catch (_e) { _error = _e; }
+    gmt_copy_reset();
+    if (!is_undefined(_error)) { surface_free(global.onto); buffer_delete(_b); throw _error; }
     buffer_get_surface(_b, global.onto, 0); surface_free(global.onto);
     return gmt_pic_text(_b, 10, 6);
 }
@@ -287,6 +300,10 @@ function gmt_draw_copies() {
         ["matrix", function() { matrix_set(matrix_world, matrix_build(3, 1, 0, 0, 0, 0, 1, 0.5, 1)); }],
         ["colour", function() { draw_set_colour(c_lime); draw_set_alpha(0.5); }],
         ["blend", function() { gpu_set_blendmode(bm_add); gpu_set_blendequation(bm_eq_subtract); }],
+        ["blend_off", function() { gpu_set_blendenable(false); }],
+        ["blend_add", function() { gpu_set_blendmode(bm_add); }],
+        ["blend_replace", function() { gpu_set_blendmode_ext(bm_one, bm_zero); }],
+        ["blend_alpha", function() { gpu_set_blendmode_ext_sepalpha(bm_src_alpha, bm_inv_src_alpha, bm_one, bm_one); }],
         ["filter", function() { gpu_set_texfilter(true); gpu_set_texrepeat(true); }]];
     for (var _c = 0; _c < 3; _c++) for (var _s = 0; _s < array_length(global.states); _s++) {
         global.one = global.copies[_c][1]; global.two = global.states[_s][1];
