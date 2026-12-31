@@ -30,6 +30,9 @@ struct GeneralInfo {
     bool gms23 = false;  // GameMaker Studio 2.3+ (functions, structs, sequences)
     // Fractional bounding boxes for collisions (2022.1+ without the "collision compatibility" option).
     bool exactCollisions = false;
+    // With fractional boxes, but the older rules for points, lines and other shapes (GameMaker 2022 to
+    // 2024.2; 2024.4 to 2024.11 can't always be told apart from those). See Collision.cpp.
+    bool wholePixelShapes = false;
     // Shapes at their plain coordinates (GameMaker LTS 2026 without "legacy primitive drawing")
     // instead of whole pixels with both corners included.
     bool plainShapes = false;

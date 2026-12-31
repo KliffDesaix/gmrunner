@@ -4,7 +4,8 @@
 // sets of rules: up to GameMaker 2022.1, and in later games with the "collision compatibility mode"
 // option, bounding boxes are rounded to whole pixels with the right and bottom edge inside the box;
 // otherwise boxes are fractional, right and bottom are where they end, and two boxes meet when they
-// share a pixel's centre.
+// share a pixel's centre. Until GameMaker 2024.4 points and lines were rounded to whole
+// pixels, and shapes that only touch a turned box missed it ("fine" below: the way since then).
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -178,8 +179,9 @@ struct Placed {
         if (turned) return {static_cast<double>((cc * dx + ss * dy) / xs + sp.originX), static_cast<double>((cc * dy - ss * dx) / ys + sp.originY)};
         return {static_cast<double>(dx / xs + sp.originX), static_cast<double>(dy / ys + sp.originY)};
     }
-    // The same for instance collisions, which multiply and, between upright sprites, add up along a
-    // row (from `from` to its pixel n): it shows where a scaled sprite's pixels end.
+    // The same for instance collisions since the "fine" shapes, which multiply and, between upright
+    // sprites, add up along a row (from `from` to its pixel n): it shows where a scaled sprite's
+    // pixels end.
     Point toSpriteBy(double px, double py) const {
         float dx = static_cast<float>(px) - x, dy = static_cast<float>(py) - y, bx = 1.0f / xs, by = 1.0f / ys;
         if (turned) return {static_cast<double>((cc * dx + ss * dy) * bx + sp.originX), static_cast<double>((cc * dy - ss * dx) * by + sp.originY)};
@@ -300,12 +302,13 @@ bool Runner::instancesCollide(const Instance* a, double ax, double ay, const Ins
     if (pa.frames.empty() || pb.frames.empty()) return false;
     if (exact) {
         Placed ia(pa, a, ax, ay), ib(pb, b, b->x, b->y);
-        const bool upright = !ia.turned && !ib.turned;
+        const bool upright = !ia.turned && !ib.turned, divides = dw.gen.wholePixelShapes;
         const double from = std::floor(l) + kCentre;
         float ua = ia.along(from), ub = ib.along(from);
         for (double x = from; x < r; x += 1, ua += 1.0f / ia.xs, ub += 1.0f / ib.xs)
             for (double y = std::floor(t) + 0.5; y < bt; y += 1) {
-                Point p = ia.toSpriteBy(x, y), q = ib.toSpriteBy(x, y);
+                Point p = divides ? ia.toSprite(x, y) : ia.toSpriteBy(x, y);
+                Point q = divides ? ib.toSprite(x, y) : ib.toSpriteBy(x, y);
                 if (upright) p.x = ua, q.x = ub;
                 if (!ia.inBox(p) || (ka == ColKind::Precise && !ia.set(p))) continue;
                 if (!ib.inBox(q) || (kb == ColKind::Precise && !ib.set(q))) continue;
@@ -355,6 +358,7 @@ bool alongLine(double x1, double y1, double x2, double y2, const Box& within, Te
 bool Runner::pointInInstance(const Instance* inst, double px, double py, bool precise) const {
     int32_t s = maskSprite(inst);
     if (s < 0) return false;
+    const bool fine = dw.gen.exactCollisions && !dw.gen.wholePixelShapes;
     const double edge = dw.gen.exactCollisions ? -0.00001 : 1.0;
     BBox b = bbox(inst);
     if (px >= b.right + edge || px < b.left || py >= b.bottom + edge || py < b.top) return false;
@@ -362,14 +366,14 @@ bool Runner::pointInInstance(const Instance* inst, double px, double py, bool pr
     ColKind kind = kindOf(dw, sp);
     if (kind == ColKind::RotatedBox) {
         Point c[4], p{px, py};
-        corners(sp, inst, inst->x, inst->y, dw.gen.exactCollisions, c);
+        corners(sp, inst, inst->x, inst->y, fine, c);
         for (int i = 0; i < 2; i++)
-            if (gapOn(axisOf(c[i], c[i + 1]), c, 4, &p, 1, dw.gen.exactCollisions)) return false;
+            if (gapOn(axisOf(c[i], c[i + 1]), c, 4, &p, 1, fine)) return false;
     }
     if (sp.frames.empty()) return false;
     if (!precise || kind == ColKind::Box || sp.masks.empty()) return true;
-    if (dw.gen.exactCollisions) {
-        if (kind == ColKind::RotatedBox) return true;
+    if (dw.gen.exactCollisions && kind == ColKind::RotatedBox) return true;
+    if (fine) {
         Placed in(sp, inst, roundEven(inst->x), roundEven(inst->y));
         return in.set(in.toSprite(px, py));
     }
@@ -380,7 +384,7 @@ bool Runner::pointInInstance(const Instance* inst, double px, double py, bool pr
 bool Runner::rectInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const {
     int32_t s = maskSprite(inst);
     if (s < 0) return false;
-    const bool exact = dw.gen.exactCollisions;
+    const bool exact = dw.gen.exactCollisions, fine = exact && !dw.gen.wholePixelShapes;
     const double edge = exact ? 0 : 1;
     if (x1 > x2) std::swap(x1, x2);
     if (y1 > y2) std::swap(y1, y2);
@@ -391,8 +395,8 @@ bool Runner::rectInInstance(const Instance* inst, double x1, double y1, double x
     ColKind kind = kindOf(dw, sp);
     if (kind == ColKind::RotatedBox) {
         Point c[4], q[4] = {{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}};
-        corners(sp, inst, inst->x, inst->y, dw.gen.exactCollisions, c);
-        if (!boxesTouch(c, q, exact)) return false;
+        corners(sp, inst, inst->x, inst->y, fine, c);
+        if (!boxesTouch(c, q, fine)) return false;
     }
     if (!precise || kind == ColKind::Box || (exact && kind == ColKind::RotatedBox)) {
         if (!exact) return true;
@@ -423,15 +427,18 @@ bool Runner::rectInInstance(const Instance* inst, double x1, double y1, double x
 bool Runner::ellipseInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const {
     int32_t s = maskSprite(inst);
     if (s < 0) return false;
-    if (!dw.gen.exactCollisions) x1 = roundEven(x1), x2 = roundEven(x2), y1 = roundEven(y1), y2 = roundEven(y2);
+    const bool exact = dw.gen.exactCollisions, fine = exact && !dw.gen.wholePixelShapes;
+    if (!exact) x1 = roundEven(x1), x2 = roundEven(x2), y1 = roundEven(y1), y2 = roundEven(y2);
     if (x1 > x2) std::swap(x1, x2);
     if (y1 > y2) std::swap(y1, y2);
     BBox b = bbox(inst);
     if (x1 >= b.right || x2 < b.left || y1 >= b.bottom || y2 < b.top) return false;
     if (x1 == x2 || y1 == y2) return rectInInstance(inst, x1, y1, x2, y2, precise);
     double cx = (x1 + x2) * 0.5, cy = (y1 + y2) * 0.5;
+    double px = b.right <= cx ? b.right : b.left, py = b.bottom <= cy ? b.bottom : b.top;
     if (!(b.left <= cx && b.right >= cx) && !(b.top <= cy && b.bottom >= cy) &&
-        !pointInEllipse(x1, y1, x2, y2, b.right <= cx ? b.right : b.left, b.bottom <= cy ? b.bottom : b.top))
+        !(fine ? pointInEllipse(x1, y1, x2, y2, px, py)
+               : pointInEllipse(roundEven(x1), roundEven(y1), roundEven(x2), roundEven(y2), px, py)))
         return false;
     const Sprite& sp = dw.sprites[s];
     if (sp.frames.empty()) return false;
@@ -439,19 +446,19 @@ bool Runner::ellipseInInstance(const Instance* inst, double x1, double y1, doubl
     double rx = (x2 - x1) * 0.5, ry = (y2 - y1) * 0.5;
     if (kind == ColKind::RotatedBox) {  // squeezed so that the ellipse is a circle
         Point c[4], centre{cx * (ry / rx), cy};
-        corners(sp, inst, inst->x, inst->y, dw.gen.exactCollisions, c);
+        corners(sp, inst, inst->x, inst->y, fine, c);
         for (Point& p : c) p.x *= ry / rx;
         for (int i = 0; i < 2; i++) {
             Point axis = axisOf(c[i], c[i + 1]);
             Range p = project(c, 4, axis), q = project(&centre, 1, axis);
-            if (dw.gen.exactCollisions ? p.max < q.min - ry || q.max + ry < p.min
-                                       : p.max <= q.min - ry || q.max + ry <= p.min)
+            if (fine ? p.max < q.min - ry || q.max + ry < p.min
+                     : p.max <= q.min - ry || q.max + ry <= p.min)
                 return false;
         }
     }
     if (!precise || kind == ColKind::Box || sp.masks.empty()) return true;
     Placed in(sp, inst, roundEven(inst->x), roundEven(inst->y));
-    if (dw.gen.exactCollisions) {
+    if (exact) {
         if (kind == ColKind::RotatedBox) return true;
         x1 = roundEven(x1), x2 = roundEven(x2), y1 = roundEven(y1), y2 = roundEven(y2);
         for (double x = std::floor(std::max(b.left, x1)); x <= std::min(b.right, x2); x += 1)
@@ -472,8 +479,8 @@ bool Runner::ellipseInInstance(const Instance* inst, double x1, double y1, doubl
 bool Runner::lineInInstance(const Instance* inst, double x1, double y1, double x2, double y2, bool precise) const {
     int32_t s = maskSprite(inst);
     if (s < 0) return false;
-    const bool exact = dw.gen.exactCollisions;
-    const double edge = exact ? 0 : 1, clip = exact ? 0 : 1;
+    const bool exact = dw.gen.exactCollisions, fine = exact && !dw.gen.wholePixelShapes;
+    const double edge = exact ? 0 : 1, clip = edge;
     BBox b = bbox(inst);
     if (std::min(x1, x2) >= b.right + edge || std::max(x1, x2) < b.left || std::min(y1, y2) >= b.bottom + edge ||
         std::max(y1, y2) < b.top)
@@ -488,20 +495,20 @@ bool Runner::lineInInstance(const Instance* inst, double x1, double y1, double x
         x2 = b.right + clip;
     }
     if (y1 < b.top && y2 < b.top) return false;
-    if (exact ? y1 > b.bottom && y2 > b.bottom : y1 >= b.bottom + 1 && y2 >= b.bottom + 1) return false;
+    if (fine ? y1 > b.bottom && y2 > b.bottom : y1 >= b.bottom + edge && y2 >= b.bottom + edge) return false;
     const Sprite& sp = dw.sprites[s];
     if (sp.frames.empty()) return false;
     ColKind kind = kindOf(dw, sp);
     if (kind == ColKind::RotatedBox) {
         Point c[4], q[2] = {{x1, y1}, {x2, y2}};
-        corners(sp, inst, inst->x, inst->y, dw.gen.exactCollisions, c);
+        corners(sp, inst, inst->x, inst->y, fine, c);
         for (int i = 0; i < 2; i++)
-            if (gapOn(axisOf(c[i], c[i + 1]), c, 4, q, 2, exact)) return false;
-        if (gapOn(axisOf(q[0], q[1]), c, 4, q, 2, exact)) return false;
+            if (gapOn(axisOf(c[i], c[i + 1]), c, 4, q, 2, fine)) return false;
+        if (gapOn(axisOf(q[0], q[1]), c, 4, q, 2, fine)) return false;
     }
     if (!precise || kind == ColKind::Box || sp.masks.empty()) return true;
-    if (exact) {
-        if (kind == ColKind::RotatedBox) return true;
+    if (exact && kind == ColKind::RotatedBox) return true;
+    if (fine) {
         Placed in(sp, inst, roundEven(inst->x), roundEven(inst->y));
         auto hit = [&](double x, double y) { return in.set(in.toSprite(x, y)); };
         if (x1 == x2 && y1 == y2) return hit(x1, y1);

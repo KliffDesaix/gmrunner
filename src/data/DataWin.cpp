@@ -130,6 +130,7 @@ void DataWin::parse() {
 
     if (hasChunk("OPTN")) withChunk("OPTN", [&] { parseOPTN(at("OPTN").offset); });
     gen.exactCollisions = hasChunk("FEAT") && !(options.flags & OPT_COLLISION_COMPAT);
+    gen.wholePixelShapes = gen.exactCollisions && !hasChunk("UILR");  // (see also parseSPRT)
     gen.gm2026 = hasChunk("UILR") && gen.builtAt >= 1779753600;  // 26 May 2026
     gen.plainShapes = hasChunk("UILR") && !(options.flags & OPT_LEGACY_SHAPES);
     if (hasChunk("TXTR")) withChunk("TXTR", [&] { parseTXTR(at("TXTR").offset, at("TXTR").size); });
@@ -386,6 +387,7 @@ void DataWin::parseSPRT(uint32_t o) {
             for (uint32_t i = 0; i < n; i++)
                 if (uint32_t at = r_.u32(o + 4 + i * 4); at > q && (!next || at < next)) next = at;
             cropped = next && q + masks * maskSize > next && q + masks * boxSize <= next;
+            if (cropped) gen.wholePixelShapes = false;
         }
         for (uint32_t i = 0; i < masks; i++) {
             if (!cropped || maskSize == boxSize) {

@@ -1,0 +1,20 @@
+# Results that only differ from GameMaker 2022 LTS's (see known.txt), and why.
+collide.disc.line: horizontal lines never meet precise sprites in 2022.0.3, but do in 2024.14 and 2026; gmRunner lets them in every game
+collide.left.line: the same
+collide.right.line: the same
+collide.ellipse.line: the same
+collide.diamond.line: the same
+collide.disc_big.line: the same
+collide.left_mirror.line: the same
+collide.left_turned.line: the same
+collide.ellipse60.line: the same
+collide.diamond20.line: the same
+collide.rot.meets_disc: of 256 pairs of shapes the one that differs, where two boxes share a quarter of a pixel
+collide.targets.first: arrays and tile maps as what to collide with came in 2023.8; gmRunner takes them in every game
+collide.tiles.points: the same
+collide.tiles.points_fine: the same
+collide.tiles.meeting: the same
+collide.tiles.shapes: the same
+collide.tiles.result: the same
+collide.tiles.disc: the same
+move.collide: the same
