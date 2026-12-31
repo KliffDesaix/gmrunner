@@ -115,7 +115,9 @@ std::string formatReal(double d) {
     if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
     char buf[64];
     double r = std::round(d);
-    if (std::fabs(d - r) < 1e-9 && std::fabs(r) < 1e15) {
+    // Whole numbers as such as far as an int64 goes (known of 2022 and later).
+    bool whole = gRealBools ? r >= -9223372036854775808.0 && r < 9223372036854775808.0 : std::fabs(r) < 1e15;
+    if (std::fabs(d - r) < 1e-9 && whole) {
         snprintf(buf, sizeof buf, "%.0f", r == 0 ? 0.0 : r);
     } else {
         snprintf(buf, sizeof buf, "%.2f", d);
@@ -191,6 +193,7 @@ std::string Value::toString() const {
             }
             return "function";
         case VT::Ptr: {
+            if (!u_.p) return "null";
             char buf[32];
             snprintf(buf, sizeof buf, "%p", u_.p);
             return buf;

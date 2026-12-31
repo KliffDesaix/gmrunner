@@ -1,6 +1,9 @@
 // JSON: json_parse / json_stringify (GMS 2.3 structs and arrays) and json_decode / json_encode
 // (ds_maps and ds_lists, with nested structures marked as GameMaker does).
+#include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,18 +15,45 @@
 namespace gm {
 
 void dsDestroyMap(Runner& rt, int id);
+void dsDestroyList(Runner& rt, int id);
 
 namespace {
+
+// GameMaker reads and writes JSON with a library that changed over the years. Known in detail are
+// 2022 (FEAT, without the PSEM of 2023.2) and 2024.14 on (everything with UILR is taken for it); the rest
+// is Other: read leniently, and written in the form known of Studio 1 and 2.3.
+enum class Json { Other, V2022, V2024 };
+
+Json jsonRules(const Runner& rt) {
+    if (rt.dw.hasChunk("UILR")) return Json::V2024;
+    return rt.dw.hasChunk("FEAT") && !rt.dw.hasChunk("PSEM") ? Json::V2022 : Json::Other;
+}
+
+// Whether a real number holds this integer exactly.
+bool fitsReal(int64_t v) {
+    double d = static_cast<double>(v);
+    return d < 9223372036854775808.0 && static_cast<int64_t>(d) == v;
+}
 
 // ---- reading
 
 struct JsonReader {
     const std::string& s;
+    Json rules;
     size_t p = 0;
     bool ok = true;
 
-    void ws() {
-        while (p < s.size() && (s[p] == ' ' || s[p] == '\t' || s[p] == '\n' || s[p] == '\r')) p++;
+    void ws() {  // and comments
+        while (p < s.size()) {
+            if (isspace(static_cast<unsigned char>(s[p]))) p++;
+            else if (s.compare(p, 2, "/*") == 0) p = std::min(s.find("*/", p + 2), s.size() - 2) + 2;
+            else if (s.compare(p, 2, "//") == 0) p = std::min(s.find('\n', p), s.size());
+            else break;
+        }
+    }
+    bool atEnd() {
+        ws();
+        return p >= s.size();
     }
     bool eat(char c) {
         ws();
@@ -53,13 +83,20 @@ struct JsonReader {
         uint32_t v = 0;
         for (int i = 0; i < 4 && p < s.size(); i++, p++) {
             char c = s[p];
+            if (rules != Json::Other && !isxdigit(static_cast<unsigned char>(c))) ok = false;
             v = v * 16 + (c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0);
         }
         return v;
     }
-    std::string str() {  // after the opening quote
+    bool quote(char& q) {  // " or ', which strings may be in as well
+        ws();
+        if (p >= s.size() || (s[p] != '"' && s[p] != '\'')) return false;
+        q = s[p++];
+        return true;
+    }
+    std::string str(char q) {  // after the opening quote
         std::string out;
-        while (p < s.size() && s[p] != '"') {
+        while (p < s.size() && s[p] != q) {
             char c = s[p++];
             if (c != '\\' || p >= s.size()) {
                 out += c;
@@ -74,22 +111,28 @@ struct JsonReader {
                 case 'f': out += '\f'; break;
                 case 'u': {
                     uint32_t cp = hex4();
-                    if (cp >= 0xD800 && cp < 0xDC00 && p + 1 < s.size() && s[p] == '\\' && s[p + 1] == 'u') {
+                    // 2022 writes both halves of a pair on their own.
+                    if (rules != Json::V2022 && cp >= 0xD800 && cp < 0xDC00 && s.compare(p, 2, "\\u") == 0) {
                         p += 2;
                         uint32_t lo = hex4();
                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                     }
+                    if (rules == Json::V2024 && cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;
                     utf8(out, cp);
                     break;
                 }
-                default: out += e; break;
+                case '"': case '\\': case '/': out += e; break;
+                default:
+                    out += e;
+                    if (rules != Json::Other) ok = false;
             }
         }
         if (p < s.size()) p++;
         else ok = false;
-        return out;
+        return out.substr(0, out.find('\0'));  // GameMaker's strings end there
     }
-    double number() {
+    Value number() {
+        if (rules != Json::Other) return strictNumber();
         const char* start = s.c_str() + p;
         char* end = nullptr;
         double d = strtod(start, &end);
@@ -99,15 +142,34 @@ struct JsonReader {
             return 0;
         }
         p += static_cast<size_t>(end - start);
-        return d;
+        return Value(d);
+    }
+    // Everything that can be in a number is taken as one: 2022 leaves what doesn't fit ("1.2.3" is
+    // 1.2), later versions don't take such numbers.
+    Value strictNumber() {
+        size_t from = p;
+        if (p < s.size() && (isdigit(static_cast<unsigned char>(s[p])) || s[p] == '-'))
+            while (p < s.size() && s[p] && strchr("0123456789.eE+-", s[p])) p++;
+        std::string t = s.substr(from, p - from);
+        bool whole = t.find_first_of(".eE") == std::string::npos;
+        char* end = nullptr;
+        long long i = whole ? strtoll(t.c_str(), &end, 10) : 0;  // the nearest when out of range
+        double d = whole ? static_cast<double>(i) : strtod(t.c_str(), &end);
+        bool exponent = *end == 'e' || *end == 'E';  // without digits
+        if (end == t.c_str() || (rules == Json::V2022 ? exponent : *end && !exponent)) {
+            ok = false;
+            p++;
+            return Value(0.0);
+        }
+        return rules == Json::V2024 && whole && !fitsReal(i) ? Value::i64(i) : Value(d);
     }
     bool word(const char* w) {
         size_t n = strlen(w);
-        if (s.compare(p, n, w) == 0) {
-            p += n;
-            return true;
-        }
-        return false;
+        if (s.size() - p < n) return false;
+        for (size_t i = 0; i < n; i++)
+            if (tolower(static_cast<unsigned char>(s[p + i])) != w[i]) return false;
+        p += n;
+        return true;
     }
 };
 
@@ -161,15 +223,20 @@ Value refFromText(Runner& rt, const std::string& s) {
     }
 }
 
-// A string of the JSON text. GameMaker 2024+ writes what JSON has no way to write as strings.
-Value stringValue(Runner& rt, const std::string& s) {
-    if (!gTypedRefs || s[0] != '@') return Value(s);
+// A string of the JSON text. GameMaker writes what JSON has no way to write as strings: large
+// integers, and since 2024 more.
+Value stringValue(Runner& rt, const std::string& s, Json rules) {
+    if (rules == Json::Other || s[0] != '@') return Value(s);
+    if (s.compare(0, 5, "@i64@") == 0) {
+        bool whole = s.size() > 10 && s.compare(s.size() - 5, 5, "$i64$") == 0;
+        if (whole) return Value::i64(static_cast<int64_t>(strtoull(s.c_str() + 5, nullptr, 16)));
+        return rules == Json::V2024 ? Value(0.0) : Value(s);
+    }
+    if (rules == Json::V2022) return Value(s);
     if (s.compare(0, 5, "@ref ") == 0) return refFromText(rt, s);
     if (s == "@@nan$$") return Value(std::nan(""));
     if (s == "@@infinity$$") return Value(HUGE_VAL);
     if (s == "@@-infinity$$") return Value(-HUGE_VAL);
-    if (s.size() > 10 && s.compare(0, 5, "@i64@") == 0 && s.compare(s.size() - 5, 5, "$i64$") == 0)
-        return Value::i64(static_cast<int64_t>(strtoull(s.c_str() + 5, nullptr, 16)));
     return Value(s);
 }
 
@@ -185,7 +252,7 @@ struct JsonBuilder {
             r.ok = false;
             return Value();
         }
-        char c = r.s[r.p];
+        char c = r.s[r.p], q = 0;
         if (c == '{') {
             r.p++;
             if (ds) {
@@ -194,8 +261,8 @@ struct JsonBuilder {
                 if (r.eat('}')) return Value(static_cast<double>(id));
                 do {
                     if (r.eat('}')) return Value(static_cast<double>(id));  // trailing comma
-                    if (!r.eat('"')) { r.ok = false; break; }
-                    std::string key = r.str();
+                    if (!r.quote(q)) { r.ok = false; break; }
+                    std::string key = r.str(q);
                     if (!r.eat(':')) { r.ok = false; break; }
                     uint8_t m = 0;
                     Value v = parse(r, &m);
@@ -215,8 +282,8 @@ struct JsonBuilder {
             // runner does (games ship such files).
             do {
                 if (r.eat('}')) return st;
-                if (!r.eat('"')) { r.ok = false; break; }
-                std::string key = r.str();
+                if (!r.quote(q)) { r.ok = false; break; }
+                std::string key = r.str(q);
                 if (!r.eat(':')) { r.ok = false; break; }
                 Value v = parse(r, nullptr);
                 rt.vm.setInstanceVar(inst, rt.vm.varIdForName(key), v);
@@ -236,7 +303,7 @@ struct JsonBuilder {
                     Value v = parse(r, &m);
                     auto* l = rt.ds->lists.get(id);
                     if (m) rt.ds->listMarks[id][l->size()] = m;
-                    l->push_back(v);
+                    l->push_back(v.type() == VT::Ptr ? Value() : v);  // null
                 } while (r.ok && r.eat(','));
                 if (!r.eat(']')) r.ok = false;
                 return Value(static_cast<double>(id));
@@ -252,21 +319,24 @@ struct JsonBuilder {
             if (!r.eat(']')) r.ok = false;
             return arr;
         }
-        if (c == '"') {
-            r.p++;
-            return stringValue(rt, r.str());
+        if (r.quote(q)) return stringValue(rt, r.str(q), r.rules);
+        // Structs keep booleans, ds_maps and ds_lists (and everything in 2022) hold 1 and 0.
+        bool numbers = ds || r.rules == Json::V2022;
+        if (r.word("true")) return numbers ? Value(1.0) : Value::boolean(true);
+        if (r.word("false")) return numbers ? Value(0.0) : Value::boolean(false);
+        if (r.word("null")) return r.rules == Json::V2022 ? Value::ptr(nullptr) : Value();
+        if (r.rules == Json::V2024) {
+            if (r.word("nan")) return Value(std::nan(""));
+            if (r.word("infinity")) return Value(HUGE_VAL);
+            if (r.word("-infinity")) return Value(-HUGE_VAL);
         }
-        // Structs keep booleans, ds_maps and ds_lists hold 1 and 0.
-        if (r.word("true")) return ds ? Value(1.0) : Value::boolean(true);
-        if (r.word("false")) return ds ? Value(0.0) : Value::boolean(false);
-        if (r.word("null")) return Value();
-        return Value(r.number());
+        return r.number();
     }
 };
 
 // ---- writing
 
-void escape(std::string& out, const std::string& s) {
+void escape(std::string& out, const std::string& s, Json rules) {
     out += '"';
     for (unsigned char c : s) {
         switch (c) {
@@ -276,7 +346,8 @@ void escape(std::string& out, const std::string& s) {
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
             case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
+            case '/': out += "\\/"; break;
+            case '\f': out += rules == Json::V2022 ? "\\u000c" : "\\f"; break;
             default:
                 if (c < 0x20) {
                     char buf[8];
@@ -290,84 +361,123 @@ void escape(std::string& out, const std::string& s) {
     out += '"';
 }
 
-// pointZero: as GameMaker 2024+ writes reals in json_stringify and json_encode: whole numbers as
-// "3.0" (int64s stay "3"), and those that aren't numbers as strings.
-void number(std::string& out, double d, bool pointZero = false) {
-    if (!std::isfinite(d)) {
-        out += !pointZero ? "0" : std::isnan(d) ? "\"@@nan$$\"" : d > 0 ? "\"@@infinity$$\"" : "\"@@-infinity$$\"";
-        return;
-    }
-    if (d == std::floor(d) && std::fabs(d) < 1e15) {
-        char buf[32];
-        snprintf(buf, sizeof buf, pointZero ? "%.1f" : "%.0f", d);
-        out += buf;
-        return;
-    }
-    // Shortest form that reads back as the same double.
-    char buf[40];
-    for (int prec = 15; prec <= 17; prec++) {
-        snprintf(buf, sizeof buf, "%.*g", prec, d);
-        if (strtod(buf, nullptr) == d) break;
-    }
-    out += buf;
-    if (pointZero && !strpbrk(buf, ".e")) out += ".0";
-}
-
 struct JsonWriter {
     Runner& rt;
     bool pretty;
     int depth = 0;
-    bool pointZero = rt.dw.hasChunk("UILR");
+    Json rules = jsonRules(rt);
+    // "{ "a": [ 1, 2 ] }", as before 2023.
+    bool spaced = rules == Json::V2022 || !rt.dw.gen.gms2 || (rt.dw.gen.gms23 && !rt.dw.hasChunk("FEAT"));
 
-    void newline(std::string& out) {
-        if (!pretty) return;
-        out += '\n';
-        out.append(static_cast<size_t>(depth) * 2, ' ');
+    // 2022 writes up to 32 digits, 2024 17, both with ".0" for whole numbers; GameMaker: Studio 1
+    // always wrote six decimals.
+    void number(std::string& out, double d) {
+        if (!std::isfinite(d)) {
+            if (rules == Json::Other) out += '0';
+            else if (rules == Json::V2022) out += std::isnan(d) ? "\"nan\"" : d > 0 ? "\"infinity\"" : "\"-infinity\"";
+            else out += std::isnan(d) ? "\"@@nan$$\"" : d > 0 ? "\"@@infinity$$\"" : "\"@@-infinity$$\"";
+            return;
+        }
+        char buf[400];
+        if (rules != Json::Other) {
+            snprintf(buf, sizeof buf, "%.*g", rules == Json::V2022 ? 32 : 17, d);
+            out += buf;
+            if (!strpbrk(buf, ".e")) out += ".0";
+            return;
+        }
+        if (!rt.dw.gen.gms2) {
+            snprintf(buf, sizeof buf, "%.6f", d);
+        } else if (d == std::floor(d) && std::fabs(d) < 1e15) {
+            snprintf(buf, sizeof buf, "%.0f", d);
+        } else {
+            // Shortest form that reads back as the same double.
+            for (int prec = 15; prec <= 17; prec++) {
+                snprintf(buf, sizeof buf, "%.*g", prec, d);
+                if (strtod(buf, nullptr) == d) break;
+            }
+        }
+        out += buf;
     }
-    // A function by name. Methods and, before GameMaker 2024, all functions are left out.
-    static bool isFunctionRef(const Value& v) { return gTypedRefs && v.isMethod() && !v.method()->isMethod; }
+    // Whole numbers of 32 bits are written as they are, others as reals if those can hold them.
+    void integer(std::string& out, int64_t v) {
+        if (rules == Json::Other || (v > INT32_MIN && v < INT32_MAX)) {
+            out += std::to_string(v);
+        } else if (fitsReal(v)) {
+            number(out, static_cast<double>(v));
+        } else {
+            char buf[40];
+            snprintf(buf, sizeof buf, "\"@i64@%llx$i64$\"", static_cast<unsigned long long>(v));
+            out += buf;
+        }
+    }
+    void open(std::string& out, char c) {
+        out += c;
+        depth++;
+    }
+    // Before each value of a list or struct.
+    void next(std::string& out, bool& first) {
+        if (!first) out += ',';
+        first = false;
+        newline(out);
+    }
+    void key(std::string& out, const std::string& name) {
+        escape(out, name, rules);
+        out += spaced ? ": " : ":";
+    }
+    void close(std::string& out, char c, bool empty) {
+        depth--;
+        if (!empty || spaced) newline(out);
+        out += c;
+    }
+    void newline(std::string& out) {
+        if (spaced) {
+            out += ' ';
+        } else if (pretty) {
+            out += '\n';
+            out.append(static_cast<size_t>(depth) * 2, ' ');
+        }
+    }
+    // A function by name, or by its number in 2022. Methods and, in other versions, all functions are
+    // left out.
+    bool isFunctionRef(const Value& v) const {
+        if (!v.isMethod() || v.method()->isMethod) return false;
+        return rules == Json::V2024 || (rules == Json::V2022 && v.method()->script >= 0);
+    }
     void ref(std::string& out, RefKind kind, int32_t id, std::string_view name) {
         std::string s = "@ref " + std::string(kRefKindNames[static_cast<size_t>(kind)]) + "(";
         if (!name.empty()) s += name;
         else s += std::to_string(refAssetType(kind) >= 0 ? -1 : id);  // assets have no other way back
-        escape(out, s + ")");
+        escape(out, s + ")", rules);
     }
     void value(std::string& out, const Value& v) {
-        if (v.isString()) escape(out, v.str());
+        if (v.isString()) escape(out, v.str(), rules);
         else if (v.type() == VT::Bool) out += v.truthy() ? "true" : "false";
-        else if (v.isUndefined()) out += "null";
-        else if (v.type() == VT::Int64 || v.type() == VT::Int32) out += std::to_string(v.toInt64());
+        else if (v.isUndefined() || v.type() == VT::Ptr) out += "null";
+        else if (v.type() == VT::Int64 || v.type() == VT::Int32) integer(out, v.toInt64());
         else if (v.isRef()) ref(out, v.refKind(), v.toInt(), rt.vm.refName(v.refKind(), v.toInt()));
+        else if (isFunctionRef(v) && rules == Json::V2022) number(out, 100000.0 + v.method()->script);
         else if (isFunctionRef(v)) ref(out, RefKind::Script, -1, rt.vm.functionName(*v.method()));
-        else if (v.isNumeric()) number(out, v.num(), pointZero);
+        else if (v.isMethod() && rules != Json::Other) out += spaced ? "{ }" : "{}";  // a struct without fields
+        else if (v.isNumeric()) number(out, v.num());
         else if (GMArray* a = v.arr()) {
-            out += '[';
-            depth++;
-            size_t n = a->rows.empty() ? 0 : a->rows[0].size();
-            for (size_t i = 0; i < n; i++) {
-                if (i) out += ',';
-                newline(out);
-                value(out, a->rows[0][i]);
-            }
-            depth--;
-            if (n) newline(out);
-            out += ']';
-        } else if (GMObject* o = v.obj()) {
-            out += '{';
-            depth++;
             bool first = true;
+            open(out, '[');
+            if (!a->rows.empty())
+                for (size_t i = 0; i < a->rows[0].size(); i++) {
+                    next(out, first);
+                    value(out, a->rows[0][i]);
+                }
+            close(out, ']', first);
+        } else if (GMObject* o = v.obj()) {
+            bool first = true;
+            open(out, '{');
             o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) {
                 if (x.isMethod() && !isFunctionRef(x)) return;
-                if (!first) out += ',';
-                first = false;
-                newline(out);
-                escape(out, std::string(rt.vm.varName(id)));
-                out += pretty ? ": " : ":";
+                next(out, first);
+                key(out, std::string(rt.vm.varName(id)));
                 value(out, x);
             });
-            depth--;
-            if (!first) newline(out);
-            out += '}';
+            close(out, '}', first);
         } else {
             out += "null";
         }
@@ -384,19 +494,17 @@ struct JsonWriter {
             out += "null";
             return;
         }
-        out += '{';
         bool first = true;
+        open(out, '{');
         for (auto& k : m->order) {
             auto it = m->values.find(k);
             if (it == m->values.end()) continue;
-            if (!first) out += ',';
-            first = false;
-            escape(out, k.isString ? k.str : formatReal(k.num));
-            out += ':';
+            next(out, first);
+            key(out, k.isString ? k.str : formatReal(k.num));
             auto mk = m->marks.find(k);
             dsValue(out, it->second, mk == m->marks.end() ? DS_MARK_NONE : mk->second);
         }
-        out += '}';
+        close(out, '}', first);
     }
     void dsList(std::string& out, int id) {
         auto* l = rt.ds->lists.get(id);
@@ -405,9 +513,10 @@ struct JsonWriter {
             return;
         }
         auto marks = rt.ds->listMarks.find(id);
-        out += '[';
+        bool first = true;
+        open(out, '[');
         for (size_t i = 0; i < l->size(); i++) {
-            if (i) out += ',';
+            next(out, first);
             uint8_t mark = DS_MARK_NONE;
             if (marks != rt.ds->listMarks.end()) {
                 auto m = marks->second.find(i);
@@ -415,14 +524,14 @@ struct JsonWriter {
             }
             dsValue(out, (*l)[i], mark);
         }
-        out += ']';
+        close(out, ']', first);
     }
 };
 
 }  // namespace
 
 Value jsonToValue(Runner& rt, const std::string& text, bool& ok) {
-    JsonReader r{text};
+    JsonReader r{text, jsonRules(rt)};
     JsonBuilder b{rt, false};
     Value v = b.parse(r, nullptr);
     ok = r.ok;
@@ -431,10 +540,12 @@ Value jsonToValue(Runner& rt, const std::string& text, bool& ok) {
 
 GMFN(json_parse) {
     std::string text = S(0);
-    JsonReader r{text};
+    JsonReader r{text, jsonRules(rt)};
     JsonBuilder b{rt, false};
     Value v = b.parse(r, nullptr);
-    if (!r.ok) throw GMLError("json_parse: invalid JSON");
+    // 2022 ignores what comes after the value, and takes null for no value.
+    if (r.rules == Json::V2024 && !r.atEnd()) r.ok = false;
+    if (!r.ok || v.type() == VT::Ptr) throw GMLError("JSON parse error");
     return v;
 }
 GMFN(json_stringify) {
@@ -445,14 +556,24 @@ GMFN(json_stringify) {
 }
 GMFN(json_decode) {
     std::string text = S(0);
-    JsonReader r{text};
+    JsonReader r{text, jsonRules(rt)};
     JsonBuilder b{rt, true};
     uint8_t mark = 0;
     Value v = b.parse(r, &mark);
+    if (r.rules == Json::V2022 && (!mark || !r.atEnd())) r.ok = false;
+    if (r.rules == Json::V2024 && v.isUndefined()) r.ok = false;
     if (!r.ok) {
         if (mark == DS_MARK_MAP) dsDestroyMap(rt, v.toInt());
-        if (!gTypedRefs) return Value(-1.0);
-        v = Value(text);  // GameMaker 2024+ returns a map all the same
+        else if (mark == DS_MARK_LIST) dsDestroyList(rt, v.toInt());
+        bool failed = r.rules == Json::Other;
+        if (r.rules == Json::V2022) {
+            // What looks like JSON: with a quote in it, or in brackets.
+            size_t from = text.find_first_not_of(" \t\r\n"), to = text.find_last_not_of(" \t\r\n");
+            failed = text.find('"') != std::string::npos ||
+                     (from != std::string::npos && text[from] == '[' && text[to] == ']');
+        }
+        if (failed) return Value(-1.0);
+        v = Value(text);  // a map all the same, with the text
         mark = DS_MARK_NONE;
     }
     if (mark == DS_MARK_MAP) return refV(RefKind::DsMap, v.toInt());
@@ -466,9 +587,9 @@ GMFN(json_decode) {
     return refV(RefKind::DsMap, id);
 }
 GMFN(json_encode) {
-    JsonWriter w{rt, false};
+    JsonWriter w{rt, B(1)};
     std::string out;
-    w.dsMap(out, I(0));
+    if (rt.ds->maps.get(I(0))) w.dsMap(out, I(0));
     return Value(out);
 }
 
