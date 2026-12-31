@@ -133,8 +133,9 @@ function gmt_kind_name(_t) {
         case layerelementtype_instance: return "instance"; case layerelementtype_oldtilemap: return "oldtilemap";
         case layerelementtype_sprite: return "sprite"; case layerelementtype_tilemap: return "tilemap";
         case layerelementtype_particlesystem: return "particlesystem"; case layerelementtype_tile: return "tile";
-        case layerelementtype_sequence: return "sequence"; case layerelementtype_text: return "text";
+        case layerelementtype_sequence: return "sequence";
     }
+    if (gmt_since(2024) && _t == layerelementtype_text) return "text";
     return "?" + string(_t);
 }
 
@@ -150,7 +151,7 @@ function gmt_layers() {
     });
     gmt_check("layer.get", function() {
         var _l = layer_get_id("Tiles");
-        return [layer_exists("Tiles"), layer_exists(_l), layer_exists("nope"), layer_get_id("nope"), layer_get_id("tiles") == _l, layer_get_id_at_depth(200)[0] == _l, layer_get_id_at_depth(12345),
+        return [layer_exists("Tiles"), layer_exists(_l), layer_exists("nope"), layer_get_id("nope"), layer_get_id("tiles") == _l, array_get(layer_get_id_at_depth(200), 0) == _l, layer_get_id_at_depth(12345),
             layer_get_visible(_l), layer_get_x(_l), layer_get_y(_l), layer_get_hspeed(_l), layer_get_vspeed(_l), layer_get_script_begin(_l), layer_get_script_end(_l), layer_get_shader(_l),
             layer_get_target_room() == room];
     });
@@ -224,7 +225,7 @@ function gmt_layers() {
     });
     gmt_check("layer.particles", function() {
         var _l = layer_create(9, "sparks"), _p = part_system_create_layer(_l, false), _r;
-        _r = [part_system_exists(_p), layer_get_name(part_system_get_layer(_p)), array_length(layer_get_all_elements(_l)), gmt_kind_name(layer_get_element_type(layer_get_all_elements(_l)[0]))];
+        _r = [part_system_exists(_p), layer_get_name(part_system_get_layer(_p)), array_length(layer_get_all_elements(_l)), gmt_kind_name(layer_get_element_type(array_get(layer_get_all_elements(_l), 0)))];
         part_system_destroy(_p); array_push(_r, array_length(layer_get_all_elements(_l)));
         layer_destroy(_l);
         return _r;

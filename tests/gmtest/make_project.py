@@ -8,11 +8,13 @@
 # own to the projects it imports, and so does this, from the GameMaker installed (GMTEST_RUNTIME).
 # With --stubs they are empty instead. That is for gmRunner, which runs its own functions here
 # (--builtins-first), and leaves nothing of GameMaker's in the compiled game kept in tests/gmtest/game.
+# GMTEST_VERSION=2024 makes the project for that version of GameMaker instead (in gmtest-2024/).
 import glob, hashlib, json, os, re, shutil, struct, sys, uuid, zipfile, zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 src = os.path.join(here, "src")
-out = os.path.join(here, "gmtest")
+version = os.environ.get("GMTEST_VERSION") or "2026"
+out = os.path.join(here, "gmtest" if version == "2026" else "gmtest-" + version)
 name = "gmtest"
 sys.dont_write_bytecode = True
 sys.path.insert(0, here)
@@ -37,9 +39,34 @@ def ref(kind, asset):
 def obj(type, name, version="", /, **fields):
     return {"$" + type: version, "%Name": name, **fields, "name": name, "resourceType": type, "resourceVersion": "2.0"}
 
+# The same as GameMaker 2022 wrote it: types without their "$", no compressed tiles, and each frame of
+# a sprite with its pictures.
+def older(v, sprite=None):
+    if isinstance(v, list): return [older(x, sprite) for x in v]
+    if not isinstance(v, dict): return v
+    kind = v.get("resourceType")
+    if kind == "GMSprite": sprite = v
+    d = {k: older(x, sprite) for k, x in v.items() if k[0] not in "$%"}
+    if kind: d["resourceVersion"] = {"GMProject": "1.6", "GMAudioGroup": "1.3", "GMTextureGroup": "1.3", "GMSequence": "1.4"}.get(kind, "1.0")
+    if "name" in d and kind: d["tags"] = []
+    if kind == "GMSpriteFrame":
+        own = {"name": sprite["name"], "path": "sprites/%s/%s.yy" % (sprite["name"], sprite["name"])}
+        bitmap = lambda layer, name: {"FrameId": {"name": v["name"], "path": own["path"]}, "LayerId": layer, "name": name,
+                                      "resourceType": "GMSpriteBitmap", "resourceVersion": "1.0", "tags": []}
+        d.update(compositeImage=bitmap(None, ""), parent=own,
+                 images=[bitmap({"name": l["name"], "path": own["path"]}, "") for l in sprite["layers"]])
+    if kind == "GMSequence" and sprite:
+        own = {"name": sprite["name"], "path": "sprites/%s/%s.yy" % (sprite["name"], sprite["name"])}
+        d.update(spriteId=own, parent=own)
+    if "TileCompressedData" in d:
+        d["TileSerialiseData"] = d.pop("TileCompressedData")[1:]
+        d.pop("TileDataFormat")
+    return d
+def as_file(data): return json.dumps(older(data) if int(version[:4]) < 2023 else data, indent=2)
+
 def resource(kind, data):
     n = data["name"]
-    write("%s/%s/%s.yy" % (kind, n, n), json.dumps(data, indent=2))
+    write("%s/%s/%s.yy" % (kind, n, n), as_file(data))
     resources.append({"id": ref(kind, n)})
 
 # An id that stays the same from one run to the next.
@@ -61,7 +88,7 @@ for folder, _, files in sorted(os.walk(src)):
 scripts["gmt_sources"] = '#macro GMT_SOURCES "%s"\n' % digest.hexdigest()
 
 # The scripts of GameMaker's that the tests call, and those they call themselves.
-runtime = os.environ.get("GMTEST_RUNTIME") or (sorted(glob.glob("/Users/Shared/GameMakerStudio2*/Cache/runtimes/runtime-*")) or [""])[-1]
+runtime = os.environ.get("GMTEST_RUNTIME") or (sorted(glob.glob("/Users/Shared/GameMaker*/Cache/runtimes/runtime-%s.*" % version)) or [""])[-1]
 with zipfile.ZipFile(os.path.join(runtime, "lib", "compatibility.zip")) as z:
     old = {os.path.basename(n)[:-4]: z.read(n).decode("utf-8-sig") for n in z.namelist() if n.endswith(".gml")}
 old["__global_object_depths"] = 'gml_pragma("global", "__global_object_depths();");\nglobal.__objectID2Depth = [];'
@@ -235,7 +262,7 @@ def in_order(v):  # these files have to be in alphabetical order
     if isinstance(v, list): return [in_order(x) for x in v]
     if not isinstance(v, dict): return v
     return {k: in_order(x) for k, x in sorted(v.items(), key=lambda i: (i[0][0] not in "$%", i[0].lower()))}
-if UI:
+if UI and int(version[:4]) >= 2024:
     resource("roomui", in_order(obj("GMRoomUI", "RoomUI", locked=False, parent=parent, visible=True,
                                 children=[ui_node(n) for n in UI["gui"]], viewspaceChildren=[ui_node(n) for n in UI["views"]])))
 
@@ -247,11 +274,11 @@ for fn in sorted(os.listdir(dsrc)) if os.path.isdir(dsrc) else []:
     shutil.copy(os.path.join(dsrc, fn), os.path.join(out, "datafiles", fn))
     included.append(obj("GMIncludedFile", fn, CopyToMask=-1, filePath="datafiles"))
 
-write(name + ".yyp", json.dumps(obj("GMProject", name,
+write(name + ".yyp", as_file(obj("GMProject", name,
     AudioGroups=[obj("GMAudioGroup", g, targets=-1) for g in AUDIO_GROUPS], configs={"children": [], "name": "Default"},
     defaultScriptType=0, Folders=[], IncludedFiles=included, isEcma=False, LibraryEmitters=[],
-    MetaData={"IDEVersion": "2023.200.0.299"}, resources=resources, RoomOrderNodes=[{"roomId": ref("rooms", r)} for r in ROOMS],
+    MetaData={"IDEVersion": "2022.0.3.85" if int(version[:4]) < 2023 else "2023.200.0.299"}, resources=resources, RoomOrderNodes=[{"roomId": ref("rooms", r)} for r in ROOMS],
     templateType=None,
     TextureGroups=[obj("GMTextureGroup", "Default", autocrop=True, border=2, compressFormat="bz2", customOptions="", directory="",
-                       groupParent=None, isScaled=True, loadType="default", mipsToGenerate=0, targets=-1)]), indent=2))
+                       groupParent=None, isScaled=True, loadType="default", mipsToGenerate=0, targets=-1)])))
 print("wrote", out)

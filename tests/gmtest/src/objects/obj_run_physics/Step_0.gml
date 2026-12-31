@@ -4,7 +4,7 @@ if (steps == 1) {
     try { watched = gmt_physics_setup(); } catch (_e) { gmt_log("phys.setup.stopped", _e.message); watched = {}; }
     gmt_run([["phys.particles", gmt_physics_particles]]);
 }
-var _w = watched, _names = struct_get_names(_w); array_sort(_names, true);
+var _w = watched, _names = variable_struct_get_names(_w); array_sort(_names, true);
 if (variable_struct_exists(_w, "forced")) with (_w.forced) {
     if (other.steps < 5) physics_apply_force(x, y, 40, -90);
     if (other.steps == 6) physics_apply_torque(50);

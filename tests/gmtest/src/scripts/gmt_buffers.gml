@@ -31,8 +31,8 @@ function gmt_buffers() {
     gmt_check("buffer.s32", function() { return [gmt_buffer_round_trip(buffer_s32, -70000), gmt_buffer_round_trip(buffer_s32, 3000000000)]; });
     gmt_check("buffer.u64", function() { return [gmt_buffer_round_trip(buffer_u64, 5000000000), gmt_buffer_round_trip(buffer_u64, int64(-1))]; });
     gmt_check("buffer.f16", function() { return [gmt_buffer_round_trip(buffer_f16, 1.5), gmt_buffer_round_trip(buffer_f16, -0.25), gmt_buffer_round_trip(buffer_f16, 65504)]; });
-    gmt_check("buffer.f32", function() { return [gmt_buffer_round_trip(buffer_f32, 0.1)[0] == 0.1, gmt_buffer_round_trip(buffer_f32, 0.5)]; });
-    gmt_check("buffer.f64", function() { return [gmt_buffer_round_trip(buffer_f64, 0.1)[0] == 0.1, gmt_buffer_round_trip(buffer_f64, power(10, 100))[1]]; });
+    gmt_check("buffer.f32", function() { return [array_get(gmt_buffer_round_trip(buffer_f32, 0.1), 0) == 0.1, gmt_buffer_round_trip(buffer_f32, 0.5)]; });
+    gmt_check("buffer.f64", function() { return [array_get(gmt_buffer_round_trip(buffer_f64, 0.1), 0) == 0.1, array_get(gmt_buffer_round_trip(buffer_f64, power(10, 100)), 1)]; });
     gmt_check("buffer.bool", function() { return [gmt_buffer_round_trip(buffer_bool, true), gmt_buffer_round_trip(buffer_bool, 0), gmt_buffer_round_trip(buffer_bool, 5)]; });
     gmt_check("buffer.string", function() { return gmt_buffer_round_trip(buffer_string, "hé"); });
     gmt_check("buffer.text", function() { return gmt_buffer_round_trip(buffer_text, "hé"); });

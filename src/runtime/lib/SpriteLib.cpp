@@ -413,8 +413,8 @@ static std::vector<uint8_t> frameAlpha(Runner& rt, int id, int frame, int& w, in
                 px[(static_cast<size_t>(y * t.srcH / t.tgtH) * t.srcW + x * t.srcW / t.tgtW) * 4 + 3];
     return out;
 }
-// The convex shape around a frame's visible pixels: x, y pairs from the sprite's origin, starting at the
-// right end of the lowest row and going counterclockwise as seen on the screen.
+// The convex shape around a frame's visible pixels: x, y pairs from the sprite's origin (its top left
+// corner before GameMaker 2026), starting at the right end of the lowest row and going counterclockwise as seen on the screen.
 GMFN(sprite_get_convex_hull) {  // (sprite, [max_pts], [subimg])
     using Point = std::pair<double, double>;
     Value out = Value::newArray();
@@ -422,13 +422,14 @@ GMFN(sprite_get_convex_hull) {  // (sprite, [max_pts], [subimg])
     if (!s || I(2) < 0 || static_cast<size_t>(I(2)) >= s->frames.size()) return out;
     int w = 0, h = 0;
     std::vector<uint8_t> alpha = frameAlpha(rt, I(0), I(2), w, h);
+    const double ox = rt.dw.gen.gm2026 ? s->originX : 0, oy = rt.dw.gen.gm2026 ? s->originY : 0;
     std::vector<Point> pts;  // each row's outermost pixels
     for (int y = 0; y < h && !alpha.empty(); y++) {
         int first = -1, last = -1;
         for (int x = 0; x < w; x++)
             if (alpha[static_cast<size_t>(y) * w + x] > 0) first = first < 0 ? x : first, last = x;
         if (first < 0) continue;
-        for (int x : {first, last}) pts.push_back({x - s->originX, y - s->originY});
+        for (int x : {first, last}) pts.push_back({x - ox, y - oy});
     }
     std::sort(pts.begin(), pts.end());
     pts.erase(std::unique(pts.begin(), pts.end()), pts.end());

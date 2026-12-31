@@ -55,7 +55,13 @@ GameMaker adds to old projects it imports. `make_project.py` takes those from th
 for the project the IDE opens; they aren't part of this repository. gmRunner runs its own functions
 instead (`--builtins-first`), and the compiled tests kept here have empty scripts in their place.
 
-Changed tests need a new run in GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
+`GMTEST_VERSION=2024` before these commands does the same with GameMaker 2024.14, `GMTEST_VERSION=2022`
+with 2022 LTS: their projects are in `tests/gmtest/gmtest-<version>`, their results in
+`reference-<version>.txt`. All versions run the same tests; functions one doesn't have yet are "missing"
+in its results and not compared. gmRunner matches 2026 and 2024.14. It doesn't match 2022 LTS yet, so
+GitHub doesn't run that one.
+
+Changed tests need a new run in each version of GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
 until the window closes. A test that crashes GameMaker ends the run; started again, it notes the
 crash and goes on with the next test. The drawing tests need a GPU, so only Macs that have one compare them.
 

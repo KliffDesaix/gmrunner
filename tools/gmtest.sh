@@ -12,13 +12,17 @@
 #                                     tests/gmtest/gmtest/gmtest.yyp in the IDE and press Run first)
 #                                     into tests/gmtest/reference.txt
 #
+# GMTEST_VERSION=2024 does the same with that version of GameMaker: its project is in gmtest-2024/, its
+# results in reference-2024.txt and the compiled game in game-2024/ (default 2026, without the ending).
 # Building needs GameMaker installed and signed in (Igor won't build otherwise); GMTEST_RUNTIME and
 # GMTEST_USER point at the runtime and user folder when they aren't found by themselves.
 # GMRUNNER is the runner to test (default build/gmrunner).
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
-ref="$root/tests/gmtest/reference.txt"
-work="$root/build/gmtest"
+export GMTEST_VERSION="${GMTEST_VERSION:-2026}"
+ending=""; [ "$GMTEST_VERSION" = 2026 ] || ending="-$GMTEST_VERSION"
+ref="$root/tests/gmtest/reference$ending.txt"
+work="$root/build/gmtest$ending"
 
 if [ "${1:-}" = "--take-reference" ]; then
     # GameMaker's macOS runner (Run in the IDE) writes to its own save area.
@@ -31,13 +35,18 @@ if [ "${1:-}" = "--take-reference" ]; then
         tail -1 "$got" >&2
         exit 1
     }
+    grep -aq "^runtime = $GMTEST_VERSION\." "$got" || {  # all versions write to the same place
+        echo "those results are from another version of GameMaker ($(grep -a '^runtime = ' "$got"))" >&2
+        exit 1
+    }
     cp "$got" "$ref"
     echo "reference: $got -> $ref ($(wc -l < "$ref" | tr -d ' ') results)"
     exit 0
 fi
 
 runner="${GMRUNNER:-$root/build/gmrunner}"
-kept="$root/tests/gmtest/game"
+kept="$root/tests/gmtest/game$ending"
+project="$root/tests/gmtest/gmtest$ending"
 rm -rf "${work:?}"; mkdir -p "$work"
 if [ "${1:-}" = "--prebuilt" ]; then
     game="$kept"
@@ -45,15 +54,17 @@ else
     # Without GameMaker's scripts for the functions of its Studio 1, which are gmRunner's own to have;
     # the project for the IDE gets them.
     python3 "$root/tests/gmtest/make_project.py" --stubs >/dev/null
-    "$root/tools/gm-build.sh" "$root/tests/gmtest/gmtest/gmtest.yyp" "$work/game"
+    "$root/tools/gm-build.sh" "$project/gmtest.yyp" "$work/game"
     python3 "$root/tests/gmtest/make_project.py" >/dev/null
     sources="$(cd "$root/tests/gmtest" && find src make_project.py assets.py -type f | LC_ALL=C sort | xargs shasum | shasum | cut -d' ' -f1)"
     if [ "$(head -1 "$kept/sources.sha" 2>/dev/null)" != "$sources" ]; then
         rm -rf "${kept:?}"; mkdir -p "$kept"
         (cd "$work/game" && cp -R $(ls | grep -v '^igor\.log$') "$kept/")
+        # GameMaker writes the number of the account that built the game into it (GEN8).
+        python3 -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(f.read(4096).index(b"GEN8") + 84); f.write(bytes(4))' "$kept/game.ios"
         # The second line is the mark the tests put in gmtest_started.txt (GMT_SOURCES).
-        { echo "$sources"; cut -d'"' -f2 "$root/tests/gmtest/gmtest/scripts/gmt_sources/gmt_sources.gml"; } > "$kept/sources.sha"
-        echo "tests/gmtest/game: updated for the changed tests"
+        { echo "$sources"; cut -d'"' -f2 "$project/scripts/gmt_sources/gmt_sources.gml"; } > "$kept/sources.sha"
+        echo "tests/gmtest/game$ending: updated for the changed tests"
     fi
     game="$work/game"
 fi
@@ -84,8 +95,12 @@ if [ ! -f "$ref" ]; then
     echo "$(wc -l < "$results" | tr -d ' ') results in $results; no reference yet (tools/gmtest.sh --take-reference)"
     exit 0
 fi
-# What may differ is in compare.py and known.txt.
+# What may differ is in compare.py and known.txt, and for one version in known-<version>.txt.
+known="$root/tests/gmtest/known.txt"
+if [ -f "${known%.txt}$ending.txt" ] && [ -n "$ending" ]; then
+    cat "$known" "${known%.txt}$ending.txt" > "$work/known.txt"; known="$work/known.txt"
+fi
 set --
 [ "$drawing" = 1 ] || set -- --no-drawing
 [ "$(uname -sm)" = "Darwin arm64" ] || set -- "$@" --other-cpu
-python3 "$root/tests/gmtest/compare.py" "$ref" "$results" "$root/tests/gmtest/known.txt" "$@"
+python3 "$root/tests/gmtest/compare.py" "$ref" "$results" "$known" "$@"

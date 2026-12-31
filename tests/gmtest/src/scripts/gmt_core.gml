@@ -24,13 +24,23 @@ function gmt_show(_v) {
     return typeof(_v) + " " + string(_v);
 }
 
-// Logs what _func returns, or "error" when it stops on one; the tests after it still run.
+// Whether this is GameMaker _year or newer.
+function gmt_since(_year) { return real(string_copy(GM_runtime_version, 1, 4)) >= _year; }
+
+// Logs what _func returns, or "error" when it stops on one; the tests after it still run. "missing" is
+// for what GameMaker 2022 didn't have yet: such a function reads as a variable that isn't there.
 function gmt_check(_name, _func) {
     if (variable_struct_exists(global.gmt_done, _name)) return;
     gmt_start(_name);
-    var _result;
+    var _result, _target = surface_get_target();
     try { _result = gmt_show(_func()); }
-    catch (_e) { _result = "error"; gmt_note(_name, is_struct(_e) ? _e.message : string(_e)); }
+    catch (_e) {
+        // A surface it was drawing on would stay the target, which stops the game at the end of the event.
+        repeat (4) if (surface_get_target() != _target) surface_reset_target();
+        var _text = is_struct(_e) ? _e.message : string(_e);
+        _result = !gmt_since(2023) && string_pos("not set before reading", _text) > 0 ? "missing" : "error";
+        gmt_note(_name, _text);
+    }
     gmt_log(_name, _result);
 }
 
@@ -103,15 +113,20 @@ function gmt_run(_groups) {
     }
 }
 
+function gmt_in(_list, _v) {
+    for (var _i = 0; _i < array_length(_list); _i++) if (_list[_i] == _v) return true;
+    return false;
+}
+
 // A struct's fields by name, without the ids and pointers that differ from run to run.
 function gmt_fields(_s, _skip = []) {
-    var _n = struct_get_names(_s), _o = [];
+    var _n = variable_struct_get_names(_s), _o = [];
     array_sort(_n, true);
     for (var _k = 0; _k < array_length(_n); _k++) {
         var _v = _s[$ _n[_k]], _t = typeof(_v);
         if (is_struct(_v)) _v = gmt_fields(_v, _skip);
         else if (is_array(_v)) _v = "array " + string(array_length(_v));
-        else if (array_contains(_skip, _n[_k]) || !(is_real(_v) || is_string(_v) || is_bool(_v))) _v = "";
+        else if (gmt_in(_skip, _n[_k]) || !(is_real(_v) || is_string(_v) || is_bool(_v))) _v = "";
         array_push(_o, _n[_k] + "=" + _t + " " + string(_v));
     }
     return _o;

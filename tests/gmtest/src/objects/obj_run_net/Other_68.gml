@@ -1,5 +1,5 @@
 // Which socket the event is for, by name; ids and ports differ.
-var _names = struct_get_names(sock), _who = "?", _id = async_load[? "id"], _keys = ds_map_keys_to_array(async_load), _s = "";
+var _names = variable_struct_get_names(sock), _who = "?", _id = async_load[? "id"], _keys = ds_map_keys_to_array(async_load), _s = "";
 for (var _i = 0; _i < array_length(_names); _i++) if (sock[$ _names[_i]] == _id) _who = _names[_i];
 array_sort(_keys, true);
 for (var _i = 0; _i < array_length(_keys); _i++) {

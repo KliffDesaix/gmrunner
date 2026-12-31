@@ -13,6 +13,6 @@ function gmt_assets() {
     gmt_log("asset_get_type.room", asset_get_type("rm_gmtest"));
     gmt_log("asset_get_type.object", asset_get_type("obj_gmtest"));
     gmt_log("asset_get_type.script", asset_get_type("gmt_core"));
-    gmt_log("asset_get_ids.room", array_length(asset_get_ids(asset_room)));
-    gmt_log("asset_get_ids.object", array_length(asset_get_ids(asset_object)));
+    gmt_check("asset_get_ids.room", function() { return array_length(asset_get_ids(asset_room)); });
+    gmt_check("asset_get_ids.object", function() { return array_length(asset_get_ids(asset_object)); });
 }

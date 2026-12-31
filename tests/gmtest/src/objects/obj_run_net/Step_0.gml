@@ -38,7 +38,7 @@ switch (stage) {
         network_destroy(sock.server);
         break;
     case 7:
-        var _names = struct_get_names(seen); array_sort(_names, true);
+        var _names = variable_struct_get_names(seen); array_sort(_names, true);
         for (var _i = 0; _i < array_length(_names); _i++) gmt_log("net.seen." + _names[_i], gmt_show(seen[$ _names[_i]]));
         network_destroy(sock.raw_server); network_destroy(sock.udp); network_destroy(sock.web_server); network_destroy(sock.web_raw_server); network_destroy(sock.udp_client); network_destroy(sock.late);
         room_goto_next();

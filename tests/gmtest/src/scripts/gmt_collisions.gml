@@ -20,7 +20,11 @@ function gmt_area(_x1, _y1, _x2, _y2, _step, _func) {
 
 // An instance named by its object and x: ids differ from one runner to the next.
 function gmt_who(_i) {
-    if (is_array(_i)) return array_map(_i, gmt_who);
+    if (is_array(_i)) {
+        var _who = [];
+        for (var _k = 0; _k < array_length(_i); _k++) array_push(_who, gmt_who(_i[_k]));
+        return _who;
+    }
     if (_i == noone) return "noone";
     if (!instance_exists(_i)) return "gone";
     return object_get_name(_i.object_index) + "@" + string(_i.x);

@@ -70,7 +70,7 @@ function gmt_maths() {
     gmt_check("matrix.build_rotated", function() { return gmt_nums(matrix_build(0, 0, 0, 10, 20, 30, 1, 1, 1)); });
     gmt_check("matrix.multiply", function() { return gmt_nums(matrix_multiply(matrix_build(1, 2, 3, 0, 0, 90, 1, 1, 1), matrix_build(5, 0, 0, 0, 0, 0, 2, 2, 2))); });
     gmt_check("matrix.transform", function() { return gmt_nums(matrix_transform_vertex(matrix_build(1, 2, 3, 0, 0, 90, 2, 2, 2), 1, 1, 1)); });
-    gmt_check("matrix.transform_w", function() { return gmt_nums(matrix_transform_vertex(matrix_build(1, 2, 3, 0, 0, 0, 1, 1, 1), 1, 1, 1, 0)); });
+    gmt_check("matrix.transform_w", function() { return gmt_nums(script_execute(matrix_transform_vertex, matrix_build(1, 2, 3, 0, 0, 0, 1, 1, 1), 1, 1, 1, 0)); });
     gmt_check("matrix.inverse", function() { return gmt_nums(matrix_inverse(matrix_build(1, 2, 3, 0, 0, 90, 2, 2, 2))); });
     gmt_check("matrix.lookat", function() { return gmt_nums(matrix_build_lookat(1, 2, -10, 1, 2, 0, 0, 1, 0)); });
     gmt_check("matrix.ortho", function() { return gmt_nums(matrix_build_projection_ortho(640, 480, 1, 100)); });
@@ -92,7 +92,7 @@ function gmt_maths() {
 
     gmt_check("curve.linear", function() {
         var _c = animcurve_create(), _ch = animcurve_channel_new(), _p = [];
-        for (var _i = 0; _i < 3; _i++) { _p[_i] = animcurve_point_new(); _p[_i].posx = _i / 2; _p[_i].value = [0, 10, 5][_i]; }
+        for (var _i = 0; _i < 3; _i++) { _p[_i] = animcurve_point_new(); _p[_i].posx = _i / 2; _p[_i].value = array_get([0, 10, 5], _i); }
         _ch.name = "c";
         _ch.type = animcurvetype_linear;
         _ch.iterations = 8;

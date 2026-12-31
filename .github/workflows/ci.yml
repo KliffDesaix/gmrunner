@@ -48,10 +48,12 @@ jobs:
       - name: Decode the test game
         run: ./build/gmdump tests/gmtest/game/game.ios verify
       - name: GameMaker feature tests
-        run: tools/gmtest.sh --prebuilt
+        run: |
+          tools/gmtest.sh --prebuilt
+          GMTEST_VERSION=2024 tools/gmtest.sh --prebuilt
       - name: Test log
         if: failure()
-        run: cat build/gmtest/gmrunner.log
+        run: cat build/gmtest*/gmrunner.log
 
   switch:
     name: Nintendo Switch

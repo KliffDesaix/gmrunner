@@ -1,0 +1,3 @@
+# Results that only differ from GameMaker 2024.14's (see known.txt), and why.
+hull.disc: counts from the top left corner in 2024.14 and from the origin in 2026; the files of the two are alike, so gmRunner goes by the day the game was built, and these tests are newer than 2026
+hull.disc_max: the same

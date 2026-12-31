@@ -23,6 +23,7 @@ struct GeneralInfo {
     uint32_t major = 0, minor = 0, release = 0, build = 0;
     uint32_t windowWidth = 0, windowHeight = 0;
     uint32_t infoFlags = 0;
+    uint64_t builtAt = 0;  // seconds since 1970
     int32_t steamAppId = 0;
     std::vector<int32_t> roomOrder;
     bool gms2 = false;   // GEN8 major >= 2
@@ -32,6 +33,9 @@ struct GeneralInfo {
     // Shapes at their plain coordinates (GameMaker LTS 2026 without "legacy primitive drawing")
     // instead of whole pixels with both corners included.
     bool plainShapes = false;
+    // GameMaker 2026 or newer. Nothing in the file tells it from 2024.14 but the day the game was built:
+    // before 2026 came out it can't be one, after that it is taken for one.
+    bool gm2026 = false;
     float gms2Fps = 0;   // GMS2 game speed (rooms no longer carry it)
 };
 

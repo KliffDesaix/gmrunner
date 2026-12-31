@@ -4,6 +4,7 @@
 #
 #   tools/gm-build.sh path/to/project.yyp out-dir
 #
+# GMTEST_VERSION (default 2026) is the version of GameMaker to build with, when there are several.
 # Needs GameMaker installed and signed in (Igor won't build otherwise); GMTEST_RUNTIME, GMTEST_USER
 # and GMTEST_PREFABS point at the runtime, user folder and prefab libraries when they aren't found
 # by themselves.
@@ -12,10 +13,13 @@ set -eu
 project="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 out="$(mkdir -p "$2" && cd "$2" && pwd)"
 
-runtime="${GMTEST_RUNTIME:-$(ls -d /Users/Shared/GameMakerStudio2*/Cache/runtimes/runtime-* 2>/dev/null | sort -V | tail -1)}"
-user="${GMTEST_USER:-$(ls -d "$HOME"/Library/Application\ Support/GameMakerStudio2*/*_* 2>/dev/null | grep -v unknownUser | head -1)}"
+runtime="${GMTEST_RUNTIME:-$(ls -d /Users/Shared/GameMaker*/Cache/runtimes/runtime-"${GMTEST_VERSION:-2026}".* 2>/dev/null | sort -V | tail -1)}"
+# Each line of versions has folders of its own (GameMakerStudio2, GameMakerStudio2-LTS,
+# GameMakerStudio2-LTS2026), and 2022 keeps the user's in another place.
+line="$(basename "$(dirname "$(dirname "$(dirname "${runtime:-/x/GameMakerStudio2/x/x/x}")")")")"
+user="${GMTEST_USER:-$(ls -d "$HOME/Library/Application Support/$line"/*_* "$HOME/.config/$line"/*_* 2>/dev/null | grep -v unknownUser | head -1)}"
 # The IDE's prefab libraries (downloaded when a project that uses them is opened).
-prefabs="${GMTEST_PREFABS:-$(ls -d /Users/Shared/GameMakerStudio2*/Prefabs 2>/dev/null | tail -1)}"
+prefabs="${GMTEST_PREFABS:-$(ls -d "/Users/Shared/$line/Prefabs" 2>/dev/null || true)}"
 [ -n "$runtime" ] || { echo "no GameMaker runtime found (set GMTEST_RUNTIME)" >&2; exit 1; }
 [ -n "$user" ] || { echo "GameMaker isn't signed in (no user folder; set GMTEST_USER)" >&2; exit 1; }
 

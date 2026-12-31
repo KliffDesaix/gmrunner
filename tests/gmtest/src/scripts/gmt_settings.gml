@@ -165,7 +165,7 @@ function gmt_settings() {
         return _r;
     });
     gmt_check("small.assets", function() {
-        return [asset_get_type(spr_box), asset_get_type(obj_base), asset_get_type(rm_draw), asset_get_type("gmt_settings"), asset_get_type("nothing"), asset_get_ids(asset_tiles)[0] == ts_tiles, array_length(asset_get_ids(asset_sprite)), array_length(asset_get_ids(asset_object)),
+        return [asset_get_type(spr_box), asset_get_type(obj_base), asset_get_type(rm_draw), asset_get_type("gmt_settings"), asset_get_type("nothing"), array_get(asset_get_ids(asset_tiles), 0) == ts_tiles, array_length(asset_get_ids(asset_sprite)), array_length(asset_get_ids(asset_object)),
             asset_get_tags(spr_box), asset_has_tags(spr_box, "x"), asset_add_tags(spr_box, "x"), asset_get_tags(spr_box), tag_get_assets("x"), asset_remove_tags(spr_box, "x"), asset_get_tags(spr_box)];
     });
     gmt_check("small.extension", function() { return [extension_exists("none"), extension_get_version("none"), extension_get_option_count("none"), extension_get_options("none"), extension_get_option_value("none", "a")]; });

@@ -20,7 +20,7 @@ function gmt_save_state(_i) {
         gmt_try(function() { var _t = global.gmt_save_thing; return [_t.data.inner.b == _t.list, _t.data.back == _t.data]; }),
         gmt_try(function() { return global.gmt_save_thing.made.value; }),
         gmt_try(function() { return instanceof(global.gmt_save_thing.made); }),
-        gmt_try(function() { return gmt_saved_thing.made; }),
+        gmt_try(function() { return gmt_since(2023) ? gmt_saved_thing.made : 0; }),
         gmt_try(function() { var _t = global.gmt_save_thing; return [typeof(_t.call), typeof(_t.free), typeof(_t.maths), typeof(_t.made.twice)]; }),
         gmt_try(function() { return weak_ref_alive(global.gmt_save_thing.weak); }),
         gmt_try(function() { var _t = global.gmt_save_thing; return [_t.alarm[1] > 0, _t.image_angle, _t.image_blend, _t.direction]; }),
@@ -31,7 +31,7 @@ function gmt_save_state(_i) {
 function gmt_save_change() {
     global.gmt_saved = "after"; global.gmt_late = 1;
     with (thing) { x = 9; number = 0; list[0] = "changed"; array_push(list, 1); data.a = 2; made.value = 0; image_angle = 0; alarm[1] = -1; }
-    gmt_saved_thing.made = 50;
+    if (gmt_since(2023)) gmt_saved_thing.made = 50;
     instance_destroy(thing); instance_create_layer(1, 1, "Instances", obj_saved); instance_create_layer(2, 1, "Instances", obj_saved);
     layer_create(-50, "late"); layer_set_visible("Instances", false);
     ds_list_add(global.gmt_save_list, "added");

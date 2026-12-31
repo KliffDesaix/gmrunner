@@ -117,10 +117,10 @@ function gmt_language() {
     } catch (_e) { _log += "2" + _e; }
     gmt_log("try.nested_handlers", _log);
 
-    var _a = new gmt_counter();
-    var _b = new gmt_counter_child();
-    gmt_log("static.count", gmt_counter.made);
-    gmt_log("static.describe", _a.describe());
-    gmt_log("static.child_describe", _b.describe());
-    gmt_log("static.child_inherits", is_instanceof(_b, gmt_counter));
+    global.one = new gmt_counter();
+    global.two = new gmt_counter_child();
+    gmt_check("static.count", function() { return gmt_counter.made; });
+    gmt_log("static.describe", global.one.describe());
+    gmt_log("static.child_describe", global.two.describe());
+    gmt_check("static.child_inherits", function() { return is_instanceof(global.two, gmt_counter); });
 }

@@ -26,7 +26,7 @@ try.nested_handlers = 12out
 static.count = 2
 static.describe = counter 1
 static.child_describe = child 2
-static.child_inherits = 1
+static.child_inherits = bool 1
 json.trailing_commas = {"b":[1.0,2.0,3.0]}
 json.number = {"n":0.30000000000000004}
 json.int = {"n":3.0}
@@ -1583,17 +1583,17 @@ net.non_blocking = bool 1
 net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 "]
 net.seen.late = ["id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
 net.seen.raw_client = ["buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 size=2 type=3 "]
-net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58093 port=26511 socket=1 type=1 "]
+net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=46835 port=26511 socket=1 type=1 "]
 net.seen.raw_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 server=1 size=6 type=3 "]
 net.seen.refused = []
-net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=58349 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58349 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=59117 port=26510 socket=1 type=1 "]
+net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=47091 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47091 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=47859 port=26510 socket=1 type=1 "]
 net.seen.server_peer = ["buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=3 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=6 type=3 ", "buffer=7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 tell 0 size 40000 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=40000 type=3 "]
 net.seen.udp = ["buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=127.0.0.1 port=some size=4 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=127.0.0.1 port=some size=6 type=3 "]
 net.seen.web = ["id=1 ip=::ffff:127.0.0.1 port=26513 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 size=4 type=3 "]
 net.seen.web_raw = ["id=1 ip=::ffff:127.0.0.1 port=26514 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 size=5 type=3 ", "buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 size=2 type=3 "]
-net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58605 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58605 port=26514 socket=1 type=2 "]
+net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=47347 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47347 port=26514 socket=1 type=2 "]
 net.seen.web_raw_server_peer = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 server=10 size=5 type=3 ", "buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 server=10 size=3 type=3 "]
-net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58861 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58861 port=26513 socket=1 type=2 "]
+net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=47603 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=47603 port=26513 socket=1 type=2 "]
 net.seen.web_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 server=9 size=6 type=3 "]
 save.returns = undefined
 save.exists = 1

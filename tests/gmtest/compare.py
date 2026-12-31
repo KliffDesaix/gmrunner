@@ -1,6 +1,7 @@
 """compare.py REFERENCE RESULTS KNOWN [--no-drawing] [--other-cpu]: gmRunner's results against GameMaker's.
 
-Everything has to be the same, except the runtime's name and what KNOWN lists ("name: why").
+Everything has to be the same, except the runtime's name, what KNOWN lists ("name: why") and what the
+reference calls "missing": functions that version of GameMaker didn't have, and gmRunner may.
 --no-drawing  leaves the draw.* results out (no GPU, or one that rounds differently)
 --other-cpu   the reference comes from an Apple Silicon Mac. Other processors round some single
               precision sums differently: movement and physics may be off in the last digits, and a
@@ -41,7 +42,7 @@ def main():
         skip |= EDGE_CONTACTS
     compared = failed = 0
     for name in list(reference) + [n for n in results if n not in reference]:
-        if name in skip or ("--no-drawing" in sys.argv and name.startswith("draw.")):
+        if name in skip or reference.get(name) == "missing" or ("--no-drawing" in sys.argv and name.startswith("draw.")):
             continue
         compared += 1
         want, got = reference.get(name), results.get(name)

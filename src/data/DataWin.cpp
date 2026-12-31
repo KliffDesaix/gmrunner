@@ -67,9 +67,9 @@ std::string DataWin::engineVersion() const {
         return buf;
     }
     // GMS2 writes 2.0.0.0 into GEN8; newer chunks tell the versions apart.
-    if (hasChunk("UILR")) return "GameMaker 2024 or newer";
-    if (hasChunk("PSEM")) return "GameMaker 2023.2 or newer";
-    if (hasChunk("FEAT")) return "GameMaker 2022.8 or newer";
+    if (hasChunk("UILR")) return gen.gm2026 ? "GameMaker 2026 or 2024.14" : "GameMaker 2024";
+    if (hasChunk("PSEM")) return "GameMaker 2023.2-2024";
+    if (hasChunk("FEAT")) return "GameMaker 2022";
     if (hasChunk("SEQN")) return "GameMaker Studio 2.3 or newer";
     if (hasChunk("TGIN")) return "GameMaker Studio 2.2";
     return "GameMaker Studio 2";
@@ -130,6 +130,7 @@ void DataWin::parse() {
 
     if (hasChunk("OPTN")) withChunk("OPTN", [&] { parseOPTN(at("OPTN").offset); });
     gen.exactCollisions = hasChunk("FEAT") && !(options.flags & OPT_COLLISION_COMPAT);
+    gen.gm2026 = hasChunk("UILR") && gen.builtAt >= 1779753600;  // 26 May 2026
     gen.plainShapes = hasChunk("UILR") && !(options.flags & OPT_LEGACY_SHAPES);
     if (hasChunk("TXTR")) withChunk("TXTR", [&] { parseTXTR(at("TXTR").offset, at("TXTR").size); });
     if (hasChunk("TGIN")) withChunk("TGIN", [&] { parseTGIN(at("TGIN").offset); });
@@ -177,6 +178,7 @@ void DataWin::parseGEN8(uint32_t o, uint32_t len) {
     gen.windowWidth = r_.u32(o + 60);
     gen.windowHeight = r_.u32(o + 64);
     gen.infoFlags = r_.u32(o + 68);
+    gen.builtAt = r_.u64(o + 92);
     gen.displayName = r_.str(r_.u32(o + 100));
     gen.steamAppId = r_.i32(o + 120);
     uint32_t p = o + (gen.bytecodeVersion >= 14 ? 128 : 124);

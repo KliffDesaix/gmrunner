@@ -1,3 +1,4 @@
+if (!gmt_since(2024)) { room_goto(rm_net); exit; }  // no UI layers and flex panels yet
 steps++;
 if (room == rm_ui_next) {
     if (steps == 2) {

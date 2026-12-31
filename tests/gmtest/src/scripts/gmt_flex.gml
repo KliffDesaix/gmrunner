@@ -8,7 +8,7 @@ function gmt_flex_text(_v) {
         return "[" + string_join_ext(", ", _s) + "]";
     }
     if (!is_struct(_v)) return gmt_show(_v);
-    var _n = struct_get_names(_v), _o = [];
+    var _n = variable_struct_get_names(_v), _o = [];
     array_sort(_n, true);
     for (var _k = 0; _k < array_length(_n); _k++)
         array_push(_o, _n[_k] + ": " + (_n[_k] == "instanceId" || _n[_k] == "elementId" ? typeof(_v[$ _n[_k]]) : gmt_flex_text(_v[$ _n[_k]])));
@@ -106,13 +106,13 @@ function gmt_flex() {
         return gmt_flex_text(flexpanel_node_get_struct(flexpanel_create_node("{\"width\": 30, \"name\": \"j\", \"end\": 10, \"nodes\": [{\"height\": \"25%\"}]}")));
     });
     var _lengths = { width: "50%", height: 20, minWidth: 1, maxWidth: "80%", minHeight: "5%", maxHeight: 300, left: 1, positionTop: "10%", top: "10%", right: "3%", bottom: 4 };
-    var _length_names = struct_get_names(_lengths); array_sort(_length_names, true);
+    var _length_names = variable_struct_get_names(_lengths); array_sort(_length_names, true);
     for (var _i = 0; _i < array_length(_length_names); _i++) {
         global.gmt_flex_args = {}; global.gmt_flex_args[$ _length_names[_i]] = _lengths[$ _length_names[_i]];
         gmt_check("flex.struct.length." + _length_names[_i], function() { return gmt_flex_text(flexpanel_node_get_struct(flexpanel_create_node(global.gmt_flex_args))); });
     }
     gmt_check("flex.struct.other", function() { return gmt_flex_text(flexpanel_node_get_struct(flexpanel_create_node({ other: 5 }))); });
-    gmt_check("flex.struct.data_names", function() { return struct_get_names(flexpanel_node_get_struct(flexpanel_create_node({ data: { x: 1 } }))); });
+    gmt_check("flex.struct.data_names", function() { return variable_struct_get_names(flexpanel_node_get_struct(flexpanel_create_node({ data: { x: 1 } }))); });
     gmt_check("flex.struct.data_type", function() { return typeof(flexpanel_node_get_struct(flexpanel_create_node({ data: { x: 1 } })).data); });
     gmt_check("flex.struct.element_sprite", function() { return gmt_flex_text(flexpanel_node_get_struct(flexpanel_create_node({ layerElements: [{ type: "Sprite", spriteIndex: spr_box }] }))); });
     gmt_check("flex.struct.element_instance", function() { return gmt_flex_text(flexpanel_node_get_struct(flexpanel_create_node({ layerElements: [{ type: "Instance", instanceObjectIndex: obj_ui_a }] }))); });

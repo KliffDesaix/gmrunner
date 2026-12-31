@@ -32,7 +32,7 @@ function gmt_s1_transforms() {
         return gmt_nums(_r);
     });
     gmt_check("s1.transform.stack", function() {
-        var _r = [], _x = function() { return d3d_transform_vertex(0, 0, 0)[0]; };
+        var _r = [], _x = function() { return array_get(d3d_transform_vertex(0, 0, 0), 0); };
         d3d_transform_stack_clear();
         array_push(_r, d3d_transform_stack_empty() ? 1 : 0);
         d3d_transform_set_translation(1, 0, 0); d3d_transform_stack_push();
@@ -147,7 +147,8 @@ function gmt_s1_actions() {
         action_parttype_color(2, 1, c_red, c_blue, 1, 0); action_parttype_gravity(2, 0, 270);
         action_partemit_create(1, ps_shape_rectangle, 10, 20, 10, 20);
         action_partemit_burst(1, 2, 7); array_push(_r, _count() - _before);
-        action_partemit_burst(3, 2, 7); array_push(_r, _count() - _before);
+        if (gmt_since(2023)) action_partemit_burst(3, 2, 7);  // 2022 shows a message and waits
+        array_push(_r, _count() - _before);
         action_partemit_destroy(1); action_partsyst_clear(); array_push(_r, _count() - _before);
         action_partsyst_destroy(); array_push(_r, _count() - _before);
         return _r;
@@ -379,7 +380,7 @@ function gmt_s1_draw_actions() {
     gmt_check("draw.s1.action.gradients", function() { return gmt_pic(40, 30, function() { action_draw_gradient_hor(1, 8, 8, 11, c_red, c_blue); action_draw_gradient_vert(10, 8, 18, 12, c_red, c_blue); action_draw_ellipse_gradient(30, 12, 39, 24, c_white, c_red); }); });
     for (var _k = 0; _k < 6; _k++) {
         global.s1_kind = _k;
-        gmt_check("draw.s1.action.health" + string(_k), function() { return gmt_pic(24, 8, function() { var _h = health; health = 60; action_draw_health(1, 1, 22, 6, [0, 1, 3, 5, 12, 16][global.s1_kind], [0, 1, 2, 5, 9, 17][global.s1_kind]); health = _h; }); });
+        gmt_check("draw.s1.action.health" + string(_k), function() { return gmt_pic(24, 8, function() { var _h = health; health = 60; action_draw_health(1, 1, 22, 6, array_get([0, 1, 3, 5, 12, 16], global.s1_kind), array_get([0, 1, 2, 5, 9, 17], global.s1_kind)); health = _h; }); });
     }
     gmt_check("draw.s1.action.lives", function() { return gmt_pic(24, 8, function() { var _l = lives; lives = 3; action_draw_life_images(2, 2, spr_white); lives = _l; }); });
     background_delete(global.s1_box);

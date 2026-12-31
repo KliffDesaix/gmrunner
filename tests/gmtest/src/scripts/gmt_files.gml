@@ -60,7 +60,7 @@ function gmt_files() {
     gmt_check("ini.parse", function() {
         ini_open_from_string("top=0\n[a]\nplain = hello world \nquoted=\"  x y \"\nempty=\n; comment=1\nnum=\"12.5\"\n# hash=2\ntrail=5 ; note\ndup=1\ndup=2\n[ b ]\nk=v\n[a]\nlate=9");
         var _r = [];
-        for (var _i = 0; _i < 9; _i++) array_push(_r, ini_read_string("a", ["plain", "quoted", "empty", "num", "trail", "dup", "late", "# hash", "comment"][_i], "none"));
+        for (var _i = 0; _i < 9; _i++) array_push(_r, ini_read_string("a", array_get(["plain", "quoted", "empty", "num", "trail", "dup", "late", "# hash", "comment"], _i), "none"));
         array_push(_r, ini_read_string("b", "k", "none"), ini_read_string(" b ", "k", "none"), ini_read_real("a", "num", -1), ini_read_string("", "top", "none"));
         ini_close();
         return _r;

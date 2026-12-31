@@ -40,7 +40,7 @@ function gmt_json() {
 
 // What json_parse makes of one string.
 function gmt_json_read(_text) {
-    var _v = json_parse("[\"" + _text + "\"]")[0];
+    var _v = array_get(json_parse("[\"" + _text + "\"]"), 0);
     return [typeof(_v), string(_v)];
 }
 
@@ -57,7 +57,7 @@ function gmt_json_refs() {
     gmt_check("json.ref.write.function_field", function() { return json_stringify({ v: gmt_names }); });
     gmt_check("json.ref.write.method", function() { return json_stringify([method({}, function() {})]); });
     gmt_check("json.ref.write.missing", function() { return json_stringify([asset_get_index("nothing")]); });
-    gmt_check("json.ref.write.pretty", function() { return string_replace_all(json_stringify([spr_box], true), "\n", "|"); });
+    gmt_check("json.ref.write.pretty", function() { return string_replace_all(script_execute(json_stringify, [spr_box], true), "\n", "|"); });
     // Their numbers differ from run to run.
     gmt_check("json.ref.write.instance", function() { var _i = instance_find(obj_gmtest, 0).id; return string_replace(json_stringify([_i]), string(real(_i)), "#"); });
     gmt_check("json.ref.write.ds_map", function() { var _m = ds_map_create(), _s = string_replace(json_stringify([_m]), string(real(_m)), "#"); ds_map_destroy(_m); return _s; });
@@ -80,8 +80,8 @@ function gmt_json_refs() {
     gmt_check("json.ref.read.unfinished", function() { return gmt_json_read("@ref sprite(spr_box"); });
     gmt_check("json.ref.read.decode", function() { var _m = json_decode("{\"v\": \"@ref sprite(spr_box)\"}"), _v = _m[? "v"]; ds_map_destroy(_m); return [typeof(_v), string(_v)]; });
 
-    gmt_check("json.ref.round.sprite", function() { var _v = json_parse(json_stringify([spr_box]))[0]; return [typeof(_v), _v == spr_box]; });
-    gmt_check("json.ref.round.function", function() { var _v = json_parse(json_stringify([gmt_names]))[0]; return [typeof(_v), is_callable(_v)]; });
+    gmt_check("json.ref.round.sprite", function() { var _v = array_get(json_parse(json_stringify([spr_box])), 0); return [typeof(_v), _v == spr_box]; });
+    gmt_check("json.ref.round.function", function() { var _v = array_get(json_parse(json_stringify([gmt_names])), 0); return [typeof(_v), is_callable(_v)]; });
 
     gmt_check("json.special.write", function() { return json_stringify([NaN, infinity, -infinity]); });
     gmt_check("json.special.write_encode", function() { var _m = ds_map_create(); _m[? "v"] = infinity; var _s = json_encode(_m); ds_map_destroy(_m); return _s; });
