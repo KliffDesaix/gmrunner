@@ -215,10 +215,11 @@ std::string formatReal(double d);
 
 // How values turn into text in GML (string(), drawing, concatenation). Set by the VM:
 // variable names for struct output, a struct's own toString function (false if it has none), and
-// the name of a script or an asset (empty if there is none).
+// the name of an asset or a function (empty if there is none).
 extern std::string_view (*gVarNameForString)(int32_t id);
 extern bool (*gStructToString)(GMObject* o, std::string& out);
 extern std::string_view (*gRefName)(RefKind kind, int32_t id);
+extern std::string_view (*gFunctionName)(const GMMethod& m);
 // GMS 2.3+: functions that answer yes or no return booleans rather than 1 and 0.
 extern bool gRealBools;
 // GameMaker 2024+: ids are references (VT::Ref).

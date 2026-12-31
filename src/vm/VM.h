@@ -104,6 +104,10 @@ public:
     Value functionValue(int32_t funcIndex);
     Value builtinFunctionValue(std::string_view name);  // a built-in as a function value, or undefined           // FUNC entry -> unbound method value
     Value scriptValue(int32_t scriptIndex);           // script asset -> unbound method value
+    // A function by the name the game's code has for it: the game's own, or a built-in; else undefined.
+    Value functionNamed(const std::string& name);
+    std::string_view functionName(const GMMethod& m) const;       // that name, or empty
+    std::string_view refName(RefKind kind, int32_t id) const;     // an asset's name, or empty
     Value bindMethod(const Value& self, const Value& fn, Instance* caller);
     Value callValue(const Value& fn, Instance* self, Instance* other, int argc, Value* args);
     Value selfValue(Instance* self) const;            // struct, instance id or global
@@ -155,7 +159,6 @@ public:
 private:
     friend class SaveState;
     bool structToString(GMObject* o, std::string& out);
-    std::string_view refName(RefKind kind, int32_t id) const;
     int32_t toStringId_ = -1;
     int inToString_ = 0;
     struct Frame {

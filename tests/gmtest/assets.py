@@ -51,6 +51,11 @@ SPRITES = {
 }
 TILESETS = {"ts_tiles": "spr_tiles"}
 
+# Sounds: their audio group and length in seconds. GameMaker names a group's file after the group, in
+# small letters, which only shows with a capital in the name (and where files' names are case sensitive).
+AUDIO_GROUPS = ["audiogroup_default", "ag_Mixed", "ag_second"]
+SOUNDS = {"snd_default": ("audiogroup_default", 0.1), "snd_mixed": ("ag_Mixed", 0.2), "snd_second": ("ag_second", 0.3)}
+
 BALL = dict(shape=0, points=[(16, 16), (14, 14)], density=0.5, restitution=0.5, friction=0.2)
 CRATE = dict(shape=1, points=[(0, 0), (16, 0), (16, 16), (0, 16)], density=1.0, restitution=0.0, friction=0.5)
 OBJECTS = {

@@ -918,7 +918,18 @@ void DataWin::parseAUDO(uint32_t o) {
 }
 
 void DataWin::parseAGRP(uint32_t o) {
-    pointerList(o, [&](uint32_t, uint32_t p) { audioGroups.push_back(r_.str(r_.u32(p))); });
+    pointerList(o, [&](uint32_t, uint32_t p) {
+        audioGroups.push_back(r_.str(r_.u32(p)));
+        // GameMaker 2024.14 and later have the name of the group's file as well ("ag_music.dat").
+        // Before that, what follows is the next group, whose name can't have a dot, or anything.
+        std::string_view file;
+        try {
+            file = r_.str(r_.u32(p + 4));
+            if (file.size() < 4 || file.substr(file.size() - 4) != ".dat") file = {};
+        } catch (const FormatError&) {
+        }
+        audioGroupFiles.push_back(file);
+    });
 }
 
 void DataWin::parsePATH(uint32_t o) {

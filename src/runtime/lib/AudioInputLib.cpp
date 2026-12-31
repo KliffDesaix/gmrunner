@@ -116,6 +116,7 @@ GMFN(audio_group_set_gain) { A.setGroupGain(I(0), D(1), D(2)); return Value(); }
 GMFN(audio_group_get_gain) { return Value(A.groupGain(I(0))); }
 GMFN(audio_group_stop_all) { A.stopGroup(I(0)); return Value(); }
 GMFN(audio_group_load_progress) { return Value(100.0); }
+GMFN(audio_group_is_loaded) { return yesNo(true); }
 // Sounds are always playable here, but loading still answers as YoYo's runners do: a group
 // (other than the default, 0) becoming loaded sends an Async Save/Load event with
 // type "audiogroup_load"; loading it again does nothing and returns false.
@@ -453,7 +454,8 @@ void registerAudioBuiltins(Runner& rt) {
     gGroupLoaded.clear();
     GMREG(audio_group_load); GMREG(audio_group_unload);
     rt.vm.registerBuiltin("audio_channel_num", fn_audio_noop);
-    for (const char* n : {"audio_group_is_loaded", "audio_system_is_available"}) rt.vm.registerBuiltin(n, fn_audio_true);
+    GMREG(audio_group_is_loaded);
+    rt.vm.registerBuiltin("audio_system_is_available", fn_audio_true);
 }
 
 void registerInputBuiltins(Runner& rt) {

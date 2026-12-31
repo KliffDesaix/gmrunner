@@ -127,6 +127,7 @@ std::string formatReal(double d) {
 std::string_view (*gVarNameForString)(int32_t id) = nullptr;
 bool (*gStructToString)(GMObject* o, std::string& out) = nullptr;
 std::string_view (*gRefName)(RefKind kind, int32_t id) = nullptr;
+std::string_view (*gFunctionName)(const GMMethod& m) = nullptr;
 bool gRealBools = false;
 bool gTypedRefs = false;
 const char* const kRefKindNames[] = {
@@ -184,7 +185,10 @@ std::string Value::toString() const {
         case VT::Undefined: return "undefined";
         case VT::Array: case VT::Object: return containerString(*this, 0);
         case VT::Method:
-            if (gTypedRefs && !u_.m->isMethod && u_.m->script >= 0) return refString(RefKind::Script, u_.m->script);
+            if (gTypedRefs && !u_.m->isMethod && gFunctionName) {
+                std::string_view name = gFunctionName(*u_.m);
+                if (!name.empty()) return "ref script " + std::string(name);
+            }
             return "function";
         case VT::Ptr: {
             char buf[32];

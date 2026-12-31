@@ -16,7 +16,7 @@ out = os.path.join(here, "gmtest")
 name = "gmtest"
 sys.dont_write_bytecode = True
 sys.path.insert(0, here)
-from assets import SPRITES, TILESETS, OBJECTS, ROOMS, UI
+from assets import SPRITES, TILESETS, AUDIO_GROUPS, SOUNDS, OBJECTS, ROOMS, UI
 
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
@@ -135,6 +135,16 @@ for t, s in TILESETS.items():
              textureGroupId=group, tile_count=count, tileAnimationFrames=[],
              tileAnimation={"FrameData": list(range(count)), "SerialiseFrameCount": 1}, tileAnimationSpeed=15.0, tileHeight=16, tilehsep=0, tilevsep=0, tileWidth=16, tilexoff=0, tileyoff=0))
 
+# Sounds: a quiet square wave, 16 bit mono.
+for s, (g, seconds) in SOUNDS.items():
+    rate = 22050
+    samples = b"".join(struct.pack("<h", 2000 if i // 25 % 2 else -2000) for i in range(round(rate * seconds)))
+    write("sounds/%s/%s.wav" % (s, s), b"RIFF" + struct.pack("<I", 36 + len(samples)) + b"WAVEfmt " +
+          struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(samples)) + samples)
+    resource("sounds", obj("GMSound", s, "v2", audioGroupId={"name": g, "path": "audiogroups/" + g}, bitDepth=1, channelFormat=0,
+             compression=0, compressionQuality=4, conversionMode=0, duration=seconds, exportDir="", parent=parent, preload=False,
+             sampleRate=rate, soundFile=s + ".wav", volume=1.0))
+
 # Objects: src/objects/<obj>/<Event>_<n>.gml (Create_0, Step_0, Draw_0, Other_4 ..., Collision_<obj>)
 # with the settings of assets.py, which also has the objects without code.
 EVENTS = {"Create": 0, "Destroy": 1, "Alarm": 2, "Step": 3, "Collision": 4, "Other": 7, "Draw": 8, "CleanUp": 12}
@@ -238,7 +248,7 @@ for fn in sorted(os.listdir(dsrc)) if os.path.isdir(dsrc) else []:
     included.append(obj("GMIncludedFile", fn, CopyToMask=-1, filePath="datafiles"))
 
 write(name + ".yyp", json.dumps(obj("GMProject", name,
-    AudioGroups=[obj("GMAudioGroup", "audiogroup_default", targets=-1)], configs={"children": [], "name": "Default"},
+    AudioGroups=[obj("GMAudioGroup", g, targets=-1) for g in AUDIO_GROUPS], configs={"children": [], "name": "Default"},
     defaultScriptType=0, Folders=[], IncludedFiles=included, isEcma=False, LibraryEmitters=[],
     MetaData={"IDEVersion": "2023.200.0.299"}, resources=resources, RoomOrderNodes=[{"roomId": ref("rooms", r)} for r in ROOMS],
     templateType=None,

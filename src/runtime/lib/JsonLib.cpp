@@ -2,6 +2,8 @@
 // (ds_maps and ds_lists, with nested structures marked as GameMaker does).
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "../Builtins.h"
@@ -109,6 +111,68 @@ struct JsonReader {
     }
 };
 
+// "@ref sprite(spr_box)": a reference, as GameMaker 2024+ writes them. Assets go by name only (a
+// number finds nothing); what doesn't exist is -1, and a type there isn't undefined.
+Value refFromText(Runner& rt, const std::string& s) {
+    constexpr size_t start = 5;  // after "@ref "
+    size_t open = s.find('(', start);
+    if (open == std::string::npos) return Value(s);
+    std::string type = s.substr(start, open - start);
+    std::string name = s.substr(open + 1, s.find(')', open) - open - 1);  // the ")" may be missing
+    int kind = 0;
+    while (kind < static_cast<int>(RefKind::Self) && type != kRefKindNames[kind]) kind++;
+    if (kind == static_cast<int>(RefKind::Self)) return Value();
+    RefKind k = static_cast<RefKind>(kind);
+    auto find = [&](const auto& list) {
+        for (size_t i = 0; i < list.size(); i++)
+            if (list[i].name == name) return Value::ref(k, static_cast<int32_t>(i));
+        return Value::ref(k, -1);
+    };
+    int id = atoi(name.c_str());
+    auto store = [&](auto& s) { return Value::ref(k, s.get(id) ? id : -1); };
+    switch (k) {
+        case RefKind::Object: return find(rt.dw.objects);
+        case RefKind::Sprite:
+            // The last of that name, as in asset_get_index.
+            for (size_t i = rt.dw.sprites.size(); i-- > 0;)
+                if (rt.dw.sprites[i].name == name && !rt.dw.sprites[i].deleted) return Value::ref(k, static_cast<int32_t>(i));
+            return Value::ref(k, -1);
+        case RefKind::Sound: return find(rt.dw.sounds);
+        case RefKind::Room: return find(rt.dw.rooms);
+        case RefKind::Path: return find(rt.dw.paths);
+        case RefKind::Script: {
+            Value f = rt.vm.functionNamed(name);
+            return f.isUndefined() ? Value::ref(k, -1) : f;
+        }
+        case RefKind::Font: return find(rt.dw.fonts);
+        case RefKind::Timeline: return find(rt.dw.timelines);
+        case RefKind::Shader: return find(rt.dw.shaders);
+        case RefKind::Sequence: return find(rt.dw.sequences);
+        case RefKind::AnimCurve: return find(rt.dw.animCurves);
+        case RefKind::ParticleSystem: return find(rt.dw.psSystems);
+        case RefKind::Tileset: return find(rt.dw.backgrounds);
+        case RefKind::DsList: return store(rt.ds->lists);
+        case RefKind::DsMap: return store(rt.ds->maps);
+        case RefKind::DsGrid: return store(rt.ds->grids);
+        case RefKind::DsStack: return store(rt.ds->stacks);
+        case RefKind::DsQueue: return store(rt.ds->queues);
+        case RefKind::DsPriority: return store(rt.ds->priorities);
+        default: return Value::ref(k, id);
+    }
+}
+
+// A string of the JSON text. GameMaker 2024+ writes what JSON has no way to write as strings.
+Value stringValue(Runner& rt, const std::string& s) {
+    if (!gTypedRefs || s[0] != '@') return Value(s);
+    if (s.compare(0, 5, "@ref ") == 0) return refFromText(rt, s);
+    if (s == "@@nan$$") return Value(std::nan(""));
+    if (s == "@@infinity$$") return Value(HUGE_VAL);
+    if (s == "@@-infinity$$") return Value(-HUGE_VAL);
+    if (s.size() > 10 && s.compare(0, 5, "@i64@") == 0 && s.compare(s.size() - 5, 5, "$i64$") == 0)
+        return Value::i64(static_cast<int64_t>(strtoull(s.c_str() + 5, nullptr, 16)));
+    return Value(s);
+}
+
 // Builds GML values (structs/arrays) or ds structures, depending on the reader mode.
 struct JsonBuilder {
     Runner& rt;
@@ -190,7 +254,7 @@ struct JsonBuilder {
         }
         if (c == '"') {
             r.p++;
-            return Value(r.str());
+            return stringValue(rt, r.str());
         }
         // Structs keep booleans, ds_maps and ds_lists hold 1 and 0.
         if (r.word("true")) return ds ? Value(1.0) : Value::boolean(true);
@@ -226,11 +290,11 @@ void escape(std::string& out, const std::string& s) {
     out += '"';
 }
 
-// pointZero: whole numbers as "3.0", as GameMaker 2024+ writes reals in json_stringify and
-// json_encode (int64s stay "3").
+// pointZero: as GameMaker 2024+ writes reals in json_stringify and json_encode: whole numbers as
+// "3.0" (int64s stay "3"), and those that aren't numbers as strings.
 void number(std::string& out, double d, bool pointZero = false) {
     if (!std::isfinite(d)) {
-        out += "0";
+        out += !pointZero ? "0" : std::isnan(d) ? "\"@@nan$$\"" : d > 0 ? "\"@@infinity$$\"" : "\"@@-infinity$$\"";
         return;
     }
     if (d == std::floor(d) && std::fabs(d) < 1e15) {
@@ -246,6 +310,7 @@ void number(std::string& out, double d, bool pointZero = false) {
         if (strtod(buf, nullptr) == d) break;
     }
     out += buf;
+    if (pointZero && !strpbrk(buf, ".e")) out += ".0";
 }
 
 struct JsonWriter {
@@ -259,11 +324,21 @@ struct JsonWriter {
         out += '\n';
         out.append(static_cast<size_t>(depth) * 2, ' ');
     }
+    // A function by name. Methods and, before GameMaker 2024, all functions are left out.
+    static bool isFunctionRef(const Value& v) { return gTypedRefs && v.isMethod() && !v.method()->isMethod; }
+    void ref(std::string& out, RefKind kind, int32_t id, std::string_view name) {
+        std::string s = "@ref " + std::string(kRefKindNames[static_cast<size_t>(kind)]) + "(";
+        if (!name.empty()) s += name;
+        else s += std::to_string(refAssetType(kind) >= 0 ? -1 : id);  // assets have no other way back
+        escape(out, s + ")");
+    }
     void value(std::string& out, const Value& v) {
         if (v.isString()) escape(out, v.str());
         else if (v.type() == VT::Bool) out += v.truthy() ? "true" : "false";
         else if (v.isUndefined()) out += "null";
         else if (v.type() == VT::Int64 || v.type() == VT::Int32) out += std::to_string(v.toInt64());
+        else if (v.isRef()) ref(out, v.refKind(), v.toInt(), rt.vm.refName(v.refKind(), v.toInt()));
+        else if (isFunctionRef(v)) ref(out, RefKind::Script, -1, rt.vm.functionName(*v.method()));
         else if (v.isNumeric()) number(out, v.num(), pointZero);
         else if (GMArray* a = v.arr()) {
             out += '[';
@@ -282,7 +357,7 @@ struct JsonWriter {
             depth++;
             bool first = true;
             o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) {
-                if (x.isMethod()) return;  // functions aren't data
+                if (x.isMethod() && !isFunctionRef(x)) return;
                 if (!first) out += ',';
                 first = false;
                 newline(out);

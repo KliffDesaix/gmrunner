@@ -283,7 +283,7 @@ Audio::Asset* Audio::asset(int sound) {
     // Streamed sounds (music) keep a stale AUDO index in data.win; only trust it when the sound
     // is flagged as embedded (0x1) or compressed (0x2). Otherwise play the external file.
     bool embedded = (s.flags & 0x3) != 0;
-    // GMS2 audio groups other than the default live in audiogroupN.dat.
+    // GMS2 audio groups other than the default live in files of their own.
     std::shared_ptr<std::vector<uint8_t>> grouped = embedded && s.group > 0 ? groupBlob(s.group, s.audioFile) : nullptr;
     if (grouped || (embedded && s.group <= 0 && s.audioFile >= 0 &&
                     static_cast<size_t>(s.audioFile) < rt_.dw.audio.size())) {
@@ -317,11 +317,17 @@ Audio::Asset* Audio::asset(int sound) {
     return &a;
 }
 
-// GMS2 keeps non-default audio groups in audiogroupN.dat next to data.win (a FORM file with
+std::string Audio::groupFileName(int group) const {
+    auto& files = rt_.dw.audioGroupFiles;
+    if (group >= 0 && static_cast<size_t>(group) < files.size() && !files[group].empty()) return std::string(files[group]);
+    return "audiogroup" + std::to_string(group) + ".dat";
+}
+
+// GMS2 keeps non-default audio groups in files next to data.win (each a FORM file with
 // an AUDO chunk). The first use reads the chunk list and the AUDO entry table; each sound's
 // bytes are then read on their own (games ship groups of well over 100 MB).
 std::shared_ptr<std::vector<uint8_t>> Audio::groupBlob(int group, int index) {
-    std::string path = rt_.gameDir + "/audiogroup" + std::to_string(group) + ".dat";
+    std::string path = rt_.gameDir + "/" + groupFileName(group);
     auto it = groupIndex_.find(group);
     if (it == groupIndex_.end()) {
         auto& entries = groupIndex_[group];

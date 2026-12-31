@@ -43,6 +43,44 @@ struct.string = { zeta : 1 }
 struct.undefined_count = 2
 struct.undefined_exists = 1
 json.invalid = error
+json.ref.write.object = "["@ref object(obj_base)"]"
+json.ref.write.sprite = "{"v":"@ref sprite(spr_box)"}"
+json.ref.write.sound = "["@ref sound(snd_mixed)"]"
+json.ref.write.room = "["@ref room(rm_gmtest)"]"
+json.ref.write.tileset = "["@ref tileset(ts_tiles)"]"
+json.ref.write.script = "["@ref script(gmt_core)"]"
+json.ref.write.function = "["@ref script(gmt_names)"]"
+json.ref.write.function_field = "{"v":"@ref script(gmt_names)"}"
+json.ref.write.method = "[{"toString":{"length":0.0}}]"
+json.ref.write.missing = "[-1.0]"
+json.ref.write.pretty = "[|  "@ref sprite(spr_box)"|]"
+json.ref.write.instance = "["@ref instance(#)"]"
+json.ref.write.ds_map = "["@ref ds_map(#)"]"
+json.ref.write.encode_map = "{"v":"@ref sprite(spr_box)"}"
+json.ref.write.encode_list = "{"v":["@ref sprite(spr_box)","@ref object(obj_base)"]}"
+json.ref.read.object = ["ref", "ref object obj_base"]
+json.ref.read.sprite = ["ref", "ref sprite spr_box"]
+json.ref.read.sound = ["ref", "ref sound snd_mixed"]
+json.ref.read.room = ["ref", "ref room rm_gmtest"]
+json.ref.read.tileset = ["ref", "ref tileset ts_tiles"]
+json.ref.read.function = ["ref", "ref script gmt_names"]
+json.ref.read.builtin = ["ref", "ref script ds_map_create"]
+json.ref.read.number = ["ref", "ref sound -1"]
+json.ref.read.missing = ["ref", "ref sound -1"]
+json.ref.read.wrong_type = ["ref", "ref sound -1"]
+json.ref.read.unknown_type = ["undefined", "undefined"]
+json.ref.read.ds_map = ["ref", "ref ds_map -1"]
+json.ref.read.no_at = ["string", "ref sprite(spr_box)"]
+json.ref.read.unfinished = ["ref", "ref sprite spr_box"]
+json.ref.read.decode = ["ref", "ref sprite spr_box"]
+json.ref.round.sprite = ["ref", bool 1]
+json.ref.round.function = ["ref", bool 1]
+json.special.write = "["@@nan$$","@@infinity$$","@@-infinity$$"]"
+json.special.write_encode = "{"v":"@@infinity$$"}"
+json.special.write_int64 = "[-5,2147483647.0,2147483648.0,9007199254740992.0,9.2233720368547758e+18]"
+json.special.nan = ["number", "NaN"]
+json.special.infinity = [["number", "inf"], ["number", "-inf"]]
+json.special.int64 = [["int64", "5"], ["int64", "9223372036854775807"]]
 const.asset_object = 0
 const.asset_sprite = 1
 const.asset_sound = 2
@@ -58,6 +96,9 @@ asset_get_type.object = 0
 asset_get_type.script = 5
 asset_get_ids.room = 9
 asset_get_ids.object = 28
+audio.group.names = ["audiogroup_default", "ag_Mixed", "ag_second"]
+audio.group.of_sound = ["audiogroup_default", "ag_Mixed", "ag_second"]
+audio.group.default = [bool 1, 0.10]
 font.default.width = 153
 font.default.height = 21
 font.default.wrapped_height = 105
@@ -1524,6 +1565,9 @@ ui.delete_root = error
 ui.next.log = ["room end obj_ui_a rm_ui", "room end obj_ui_b rm_ui", "room end obj_ui_a rm_ui", "room start obj_ui_a rm_ui_next", "room start obj_ui_b rm_ui_next", "room start obj_ui_a rm_ui_next"]
 ui.next.things = [["obj_ui_a ui_hud [ 15,27,1,1 ]", "obj_ui_a ui_view [ 20,8,2.50,1.88 ]", "obj_ui_b ui_hud [ 541,163,2,3 ]"], 1, 1, 1, bool 1]
 ui.next.hidden = [0, 0, 0]
+audio.group.loaded = [bool 1, bool 1, 100]
+audio.group.lengths = [0.10, 0.20, 0.30]
+audio.group.plays = [bool 1, 1, bool 1, 1, bool 1, 1]
 net.constants = [0, 1, 1, 2, 3, 4, 0, 1]
 net.resolve = ["127.0.0.1", "127.0.0.1"]
 net.setup = [bool 1, bool 1, bool 1, bool 1, -1]
@@ -1536,19 +1580,20 @@ net.web_send = [6, 3, 5, 4, 2, 5]
 net.buffer_after_event = bool 0
 net.big = 40012
 net.non_blocking = bool 1
-net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 ", "id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
+net.seen.client = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 size=5 type=3 "]
+net.seen.late = ["id=1 ip=::ffff:127.0.0.1 port=26510 socket=1 succeeded=1 type=4 "]
 net.seen.raw_client = ["buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 size=2 type=3 "]
-net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=59889 port=26511 socket=1 type=1 "]
+net.seen.raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58093 port=26511 socket=1 type=1 "]
 net.seen.raw_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26511 server=1 size=6 type=3 "]
 net.seen.refused = []
-net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=60145 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=60145 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=60913 port=26510 socket=1 type=1 "]
+net.seen.server = ["id=1 ip=::ffff:127.0.0.1 other_port=58349 port=26510 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58349 port=26510 socket=1 type=2 ", "id=1 ip=::ffff:127.0.0.1 other_port=59117 port=26510 socket=1 type=1 "]
 net.seen.server_peer = ["buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=3 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=6 type=3 ", "buffer=7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 tell 0 size 40000 kind 0 id=1 ip=::ffff:127.0.0.1 port=26510 server=0 size=40000 type=3 "]
 net.seen.udp = ["buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=127.0.0.1 port=some size=4 type=3 ", "buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=127.0.0.1 port=some size=6 type=3 "]
 net.seen.web = ["id=1 ip=::ffff:127.0.0.1 port=26513 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 tell 0 size 4 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 size=4 type=3 "]
 net.seen.web_raw = ["id=1 ip=::ffff:127.0.0.1 port=26514 socket=1 succeeded=1 type=4 ", "buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 size=5 type=3 ", "buffer=104 101 tell 0 size 2 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 size=2 type=3 "]
-net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=60401 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=60401 port=26514 socket=1 type=2 "]
+net.seen.web_raw_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58605 port=26514 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58605 port=26514 socket=1 type=2 "]
 net.seen.web_raw_server_peer = ["buffer=104 101 108 108 111 tell 0 size 5 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=2 port=26514 server=10 size=5 type=3 ", "buffer=104 101 108 tell 0 size 3 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26514 server=10 size=3 type=3 "]
-net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=60657 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=60657 port=26513 socket=1 type=2 "]
+net.seen.web_server = ["id=1 ip=::ffff:127.0.0.1 other_port=58861 port=26513 socket=1 type=1 ", "id=1 ip=::ffff:127.0.0.1 other_port=58861 port=26513 socket=1 type=2 "]
 net.seen.web_server_peer = ["buffer=104 101 108 108 111 0 tell 0 size 6 kind 0 id=1 ip=::ffff:127.0.0.1 message_type=1 port=26513 server=9 size=6 type=3 "]
 save.returns = undefined
 save.exists = 1

@@ -70,3 +70,5 @@ set.defaults.other: the texture's page isn't loaded yet in GameMaker, and its ma
 s1.action.particles: GameMaker's script takes the number of the particle type for its id
 draw.s1.action.gradients: GameMaker's scripts call functions that no longer exist
 s1.action.change: GameMaker stops at instance_change, which it has taken out; games that still call it go on here
+json.ref.write.method: GameMaker writes the insides of its method, {"toString":{"length":0.0}}; gmRunner null
+json.special.write_int64: GameMaker writes constants above 0x7fffffff as reals; gmRunner keeps them int64

@@ -140,12 +140,14 @@ private:
     std::unique_ptr<Source> openSource(int sound);
     Voice* voice(int id);
 
-    // A sound's data from audiogroupN.dat (read from the file when needed), or null.
+    // The file of an audio group: the one data.win names (GameMaker 2024.14 and later), or audiogroupN.dat.
+    std::string groupFileName(int group) const;
+    // A sound's data from its group's file (read from the file when needed), or null.
     std::shared_ptr<std::vector<uint8_t>> groupBlob(int group, int index);
 
     Runner& rt_;
     mutable std::mutex mu_;
-    // audiogroupN.dat files (GMS2): where each AUDO entry is in the file (offset, size). Only the
+    // Audio group files (GMS2): where each AUDO entry is in the file (offset, size). Only the
     // index is read up front; each sound's data is read when it is first played.
     std::unordered_map<int, std::vector<std::pair<uint64_t, uint32_t>>> groupIndex_;
     std::vector<Asset> assets_;

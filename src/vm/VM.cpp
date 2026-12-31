@@ -30,6 +30,7 @@ void VM::init() {
     gVarNameForString = [](int32_t id) { return gStringVM->varName(id); };
     gStructToString = [](GMObject* o, std::string& out) { return gStringVM->structToString(o, out); };
     gRefName = [](RefKind kind, int32_t id) { return gStringVM->refName(kind, id); };
+    gFunctionName = [](const GMMethod& m) { return gStringVM->functionName(m); };
     gRealBools = dw.gen.gms23;
     gTypedRefs = dw.hasChunk("UILR");
     stack_.reset(new Value[kStackSize]);
@@ -115,6 +116,12 @@ bool VM::structToString(GMObject* o, std::string& out) {
     return true;
 }
 
+// GMS 2.3+: functions have a prefix in the data.
+static const std::string kFunctionPrefix = "gml_Script_";
+static std::string_view plainName(std::string_view n) {
+    return n.substr(0, kFunctionPrefix.size()) == kFunctionPrefix ? n.substr(kFunctionPrefix.size()) : n;
+}
+
 std::string_view VM::refName(RefKind kind, int32_t id) const {
     auto name = [&](const auto& list) {
         return id >= 0 && static_cast<size_t>(id) < list.size() ? std::string_view(list[id].name) : std::string_view();
@@ -125,13 +132,29 @@ std::string_view VM::refName(RefKind kind, int32_t id) const {
         case RefKind::Sound: return name(rt_.dw.sounds);
         case RefKind::Room: return name(rt_.dw.rooms);
         case RefKind::Path: return name(rt_.dw.paths);
-        case RefKind::Script: return name(rt_.dw.scripts);
+        case RefKind::Script: return plainName(name(rt_.dw.scripts));
         case RefKind::Font: return name(rt_.dw.fonts);
         case RefKind::Timeline: return name(rt_.dw.timelines);
         case RefKind::Shader: return name(rt_.dw.shaders);
         case RefKind::Tileset: return name(rt_.dw.backgrounds);
+        case RefKind::Sequence: return name(rt_.dw.sequences);
+        case RefKind::AnimCurve: return name(rt_.dw.animCurves);
+        case RefKind::ParticleSystem: return name(rt_.dw.psSystems);
         default: return {};
     }
+}
+
+std::string_view VM::functionName(const GMMethod& m) const {
+    if (m.script >= 0) return refName(RefKind::Script, m.script);
+    if (m.builtin >= 0 && static_cast<size_t>(m.builtin) < funcs_.size()) return plainName(funcs_[m.builtin].name);
+    return {};
+}
+
+Value VM::functionNamed(const std::string& name) {
+    // The function before the script asset it is in, which can have the same name.
+    for (auto& n : {kFunctionPrefix + name, name})
+        if (auto it = scriptIndexByName_.find(n); it != scriptIndexByName_.end()) return scriptValue(it->second);
+    return builtinFunctionValue(name);
 }
 
 // An asset in code (pushref): the type numbers of asset_get_type in GameMaker 2024+.

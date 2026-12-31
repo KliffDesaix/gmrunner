@@ -1,3 +1,5 @@
+gmt_run([["audio_loaded", gmt_audio_loaded]]);  // the groups have had some rooms' time to load
+
 // A server and its clients in the same game, talking over the loopback interface. What each
 // socket sees is kept by socket: the order between them is up to the system.
 steps = 0; stage = 0; waited = 0;

@@ -154,7 +154,7 @@ struct Sound {
     std::string_view name, type, file;
     uint32_t flags = 0, effects = 0;
     float volume = 1, pitch = 0;
-    int32_t group = 0;       // audio group: 0 = data.win, N = audiogroupN.dat
+    int32_t group = 0;       // audio group: 0 = data.win, N = a file of its own (Audio::groupFileName)
     int32_t audioFile = -1;  // index into that group's AUDO; only meaningful when flags & 0x3 (embedded/compressed)
 };
 
@@ -539,6 +539,7 @@ public:
     std::vector<Sound> sounds;
     std::vector<AudioBlob> audio;
     std::vector<std::string_view> audioGroups;
+    std::vector<std::string_view> audioGroupFiles;  // each group's file, empty before GameMaker 2024.14
     std::vector<Path> paths;
     std::vector<Script> scripts;
     std::vector<int32_t> globalInit;

@@ -36,7 +36,8 @@ done
 # (The missing signing certificate is the packaging step's complaint.)
 errors="$(grep '^Error : ' "$out/igor.log" | grep -v 'certificate' || true)"
 [ -z "$errors" ] || { echo "$errors" >&2; exit 1; }
-cp -R "$work/out/assets/." "$out/"  # game.ios, audio groups, ...
+cp -R "$work/out/assets/." "$out/"  # game.ios
+cp "$work/out/"*.dat "$out/" 2>/dev/null || true  # audio groups
 cp "$work/out/"*.yytex "$out/" 2>/dev/null || true  # dynamic texture groups
 datafiles="$(dirname "$project")/datafiles"
 [ -d "$datafiles" ] && cp -R "$datafiles/." "$out/"

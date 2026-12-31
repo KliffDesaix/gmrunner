@@ -86,7 +86,8 @@ function gmt_resume() {
 function gmt_run_all() {
     gmt_resume();
     gmt_log("runtime", GM_runtime_version);
-    gmt_run([["language", gmt_language], ["json", gmt_json], ["assets", gmt_assets],
+    gmt_run([["language", gmt_language], ["json", gmt_json], ["json_refs", gmt_json_refs],
+             ["assets", gmt_assets], ["audio", gmt_audio],
              ["fonts", gmt_fonts], ["misc", gmt_misc], ["lists", gmt_lists],
              ["maps", gmt_maps], ["grids", gmt_grids], ["queues", gmt_queues],
              ["strings", gmt_strings], ["arrays", gmt_arrays], ["buffers", gmt_buffers],
