@@ -50,6 +50,8 @@ tools/gmtest.sh                   build them with GameMaker first, after changin
 tools/gmtest.sh --take-reference  take over the results of a run in GameMaker's IDE
 ```
 
+Building them works on macOS and, with GameMaker for Windows, in WSL.
+
 The functions only GameMaker: Studio 1 had (`gmt_studio1.gml`) are scripts in later versions, which
 GameMaker adds to old projects it imports. `make_project.py` takes those from the GameMaker installed,
 for the project the IDE opens; they aren't part of this repository. gmRunner runs its own functions

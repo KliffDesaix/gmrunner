@@ -49,6 +49,11 @@ if [ "${1:-}" = "--take-reference" ]; then
     exit 0
 fi
 
+# In WSL, GameMaker for Windows builds it (tools/gm-build.sh finds it on a Mac by itself).
+if [ -z "${GMTEST_RUNTIME:-}" ] && [ "$(uname)" != Darwin ]; then
+    GMTEST_RUNTIME="$(ls -d /mnt/c/ProgramData/GameMaker*/Cache/runtimes/runtime-"$GMTEST_VERSION".* 2>/dev/null | sort -V | tail -1)"
+    export GMTEST_RUNTIME
+fi
 runner="${GMRUNNER:-$root/build/gmrunner}"
 kept="$root/tests/gmtest/game$ending"
 project="$root/tests/gmtest/gmtest$ending"
