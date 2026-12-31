@@ -14,6 +14,9 @@
 #
 # GMTEST_VERSION=2024 does the same with that version of GameMaker: its project is in gmtest-2024/, its
 # results in reference-2024.txt and the compiled game in game-2024/ (default 2026, without the ending).
+# GMTEST_VERSION=2022-windows is the game of 2022 again, but as the data.win of a Windows build, against
+# what GameMaker does on Windows (--take-reference in Git Bash there; no building).
+# GMTEST_SOFTWARE=1 runs the drawing tests on Linux too, with Mesa's software OpenGL in xvfb-run.
 # Building needs GameMaker installed and signed in (Igor won't build otherwise); GMTEST_RUNTIME and
 # GMTEST_USER point at the runtime and user folder when they aren't found by themselves.
 # GMRUNNER is the runner to test (default build/gmrunner).
@@ -26,7 +29,9 @@ work="$root/build/gmtest$ending"
 
 if [ "${1:-}" = "--take-reference" ]; then
     # GameMaker's macOS runner (Run in the IDE) writes to its own save area.
-    got="$(ls -t "$HOME"/Library/Application\ Support/com.yoyogames.macyoyorunner/gmtest_results.txt \
+    # On Windows it is a folder named after the game.
+    got="$(ls -t "${LOCALAPPDATA:-/nowhere}"/gmtest/gmtest_results.txt \
+              "$HOME"/Library/Application\ Support/com.yoyogames.macyoyorunner/gmtest_results.txt \
               "$HOME"/Library/Application\ Support/*/gmtest_results.txt 2>/dev/null | head -1)"
     [ -n "$got" ] || { echo "no gmtest_results.txt from GameMaker found; run the project in the IDE first" >&2; exit 1; }
     # Results are written one by one: an unfinished run, or one of older tests, isn't a reference.
@@ -35,7 +40,7 @@ if [ "${1:-}" = "--take-reference" ]; then
         tail -1 "$got" >&2
         exit 1
     }
-    grep -aq "^runtime = $GMTEST_VERSION\." "$got" || {  # all versions write to the same place
+    grep -aq "^runtime = ${GMTEST_VERSION%%-*}\." "$got" || {  # all versions write to the same place
         echo "those results are from another version of GameMaker ($(grep -a '^runtime = ' "$got"))" >&2
         exit 1
     }
@@ -48,7 +53,11 @@ runner="${GMRUNNER:-$root/build/gmrunner}"
 kept="$root/tests/gmtest/game$ending"
 project="$root/tests/gmtest/gmtest$ending"
 rm -rf "${work:?}"; mkdir -p "$work"
-if [ "${1:-}" = "--prebuilt" ]; then
+if [ "$GMTEST_VERSION" = 2022-windows ]; then
+    [ "${1:-}" = "--prebuilt" ] || { echo "$GMTEST_VERSION only runs with --prebuilt" >&2; exit 2; }
+    kept="$root/tests/gmtest/game-2022"; game="$work/game"
+    cp -R "$kept" "$game"; mv "$game/game.ios" "$game/data.win"
+elif [ "${1:-}" = "--prebuilt" ]; then
     game="$kept"
 else
     # Without GameMaker's scripts for the functions of its Studio 1, which are gmRunner's own to have;
@@ -70,12 +79,16 @@ else
 fi
 # The drawing tests read pixels back, so they need a GPU, and one that rounds like the reference's:
 # elsewhere they are left out.
-display=--hidden; drawing=1
-[ "$(uname)" = Darwin ] || { display=--headless; drawing=0; }
+display=--hidden; drawing=1; screen=
+if [ "${GMTEST_SOFTWARE:-}" = 1 ]; then
+    screen="xvfb-run -a"; export LIBGL_ALWAYS_SOFTWARE=1
+elif [ "$(uname)" != Darwin ]; then
+    display=--headless; drawing=0
+fi
 
 results="$work/save/gmtest_results.txt"
 play() {  # (perl's alarm ends a run that never finishes: macOS has no timeout command)
-    perl -e 'alarm 60; exec @ARGV' "$runner" "$game" $display --fast --frames 900 --mute --builtins-first --save-dir "$work/save" \
+    perl -e 'alarm 60; exec @ARGV' $screen "$runner" "$game" $display --fast --frames 900 --mute --builtins-first --save-dir "$work/save" \
         >> "$work/gmrunner.log" 2>&1 || true
     [ -f "$results" ] || { echo "gmRunner wrote no results; see $work/gmrunner.log" >&2; exit 1; }
 }
@@ -97,10 +110,15 @@ if [ ! -f "$ref" ]; then
 fi
 # What may differ is in compare.py and known.txt, and for one version in known-<version>.txt.
 known="$root/tests/gmtest/known.txt"
-if [ -f "${known%.txt}$ending.txt" ] && [ -n "$ending" ]; then
-    cat "$known" "${known%.txt}$ending.txt" > "$work/known.txt"; known="$work/known.txt"
+if [ -n "$ending" ]; then
+    # (2022-windows also has those of 2022.)
+    for e in $(printf '%s\n' "-${GMTEST_VERSION%%-*}" "$ending" | sort -u); do
+        [ ! -f "${known%.txt}$e.txt" ] || cat "${known%.txt}$e.txt"
+    done | cat "$known" - > "$work/known.txt"
+    known="$work/known.txt"
 fi
 set --
 [ "$drawing" = 1 ] || set -- --no-drawing
+[ "${GMTEST_SOFTWARE:-}" != 1 ] || set -- --software
 [ "$(uname -sm)" = "Darwin arm64" ] || set -- "$@" --other-cpu
 python3 "$root/tests/gmtest/compare.py" "$ref" "$results" "$known" "$@"

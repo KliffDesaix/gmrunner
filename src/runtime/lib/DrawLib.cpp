@@ -202,9 +202,9 @@ GMFN(draw_rectangle_color) {
     return Value();
 }
 GMFN(draw_line) { G.drawLine(D(0), D(1), D(2), D(3), 1, G.color, G.color, G.alpha); return Value(); }
-GMFN(draw_line_width) { G.drawLine(D(0), D(1), D(2), D(3), D(4), G.color, G.color, G.alpha); return Value(); }
+GMFN(draw_line_width) { G.drawLine(D(0), D(1), D(2), D(3), D(4), G.color, G.color, G.alpha, true); return Value(); }
 GMFN(draw_line_color) { G.drawLine(D(0), D(1), D(2), D(3), 1, C(4), C(5), G.alpha); return Value(); }
-GMFN(draw_line_width_color) { G.drawLine(D(0), D(1), D(2), D(3), D(4), C(5), C(6), G.alpha); return Value(); }
+GMFN(draw_line_width_color) { G.drawLine(D(0), D(1), D(2), D(3), D(4), C(5), C(6), G.alpha, true); return Value(); }
 GMFN(draw_circle) {
     G.drawEllipse(D(0) - D(2), D(1) - D(2), D(0) + D(2), D(1) + D(2), B(3), G.color, G.color, G.alpha);
     return Value();
@@ -258,8 +258,8 @@ GMFN(draw_arrow) {  // (x1, y1, x2, y2, size): a line with a filled head at (x2,
     size = std::min(size, d);
     double xx = size * (x2 - x1) / d, yy = size * (y2 - y1) / d;
     G.drawLine(x1, y1, x2, y2, 1, G.color, G.color, G.alpha);
-    x2 += G.shapeShift();
-    y2 += G.shapeShift();
+    const double shift = std::max(G.fillShift(), G.shapeShift());
+    x2 += shift, y2 += shift;
     G.primitiveBegin(4);
     G.primitiveVertex(x2 - xx - yy / 3, y2 - yy + xx / 3, G.color, G.alpha);
     G.primitiveVertex(x2, y2, G.color, G.alpha);

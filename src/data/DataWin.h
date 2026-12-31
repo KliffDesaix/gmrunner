@@ -36,6 +36,9 @@ struct GeneralInfo {
     // Shapes at their plain coordinates (GameMaker LTS 2026 without "legacy primitive drawing")
     // instead of whole pixels with both corners included.
     bool plainShapes = false;
+    // The older shapes as they come out on Windows: most of them almost a pixel further right and down
+    // than in GameMaker's other builds. "Legacy primitive drawing" is the same on every platform.
+    bool windowsShapes = false;
     // surface_copy blends as any drawing does instead of overwriting (GameMaker Studio 2 up to 2023.8).
     bool blendedCopies = false;
     // GameMaker 2026 or newer. Nothing in the file tells it from 2024.14 but the day the game was built:
@@ -513,7 +516,7 @@ struct CodeLocals {
 class DataWin {
 public:
     static std::unique_ptr<DataWin> load(const std::string& path);
-    static std::unique_ptr<DataWin> fromBuffer(std::vector<uint8_t> buffer);
+    static std::unique_ptr<DataWin> fromBuffer(std::vector<uint8_t> buffer, bool windowsBuild = false);
     ~DataWin();
     DataWin(const DataWin&) = delete;
     DataWin& operator=(const DataWin&) = delete;
@@ -642,6 +645,7 @@ private:
     void* mapped_ = nullptr;
     size_t mappedSize_ = 0;
     Reader r_;
+    bool windowsBuild_ = false;  // data.win, not game.unx and the like
     std::string unsupported_;
     std::unordered_map<std::string, ChunkInfo> chunks_;
     std::vector<std::pair<std::string, ChunkInfo>> chunkOrder_;

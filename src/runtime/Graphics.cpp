@@ -877,6 +877,7 @@ void Graphics::drawBackgroundTiled(int bg, double x, double y, double xs, double
 void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline, uint32_t c1, uint32_t c2,
                         uint32_t c3, uint32_t c4, double a) {
     // (Older versions extend the second corner, whichever that is: swapped corners lose a pixel.)
+    if (outline && rt_.dw.gen.windowsShapes) x2++, y2++;
     if (rt_.dw.gen.plainShapes || outline) {
         if (x1 > x2) std::swap(x1, x2);
         if (y1 > y2) std::swap(y1, y2);
@@ -886,6 +887,18 @@ void Graphics::drawRect(double x1, double y1, double x2, double y2, bool outline
     if (!outline) {
         double px[4] = {x1, x2 + end, x2 + end, x1}, py[4] = {y1, y1, y2 + end, y2 + end};
         drawQuad(r_.whiteTexture(), px, py, 0, 0, 1, 1, c);
+        return;
+    }
+    if (rt_.dw.gen.windowsShapes) {
+        // The lines go around the extended rectangle, just outside of it.
+        const double out = 1 - shapeShift(), z = drawZ;
+        x1 -= out, y1 -= out, x2 += out, y2 += out;
+        auto at = [&](double x, double y, uint32_t colour) {
+            return Vertex{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), colour, 0, 0};
+        };
+        drawPolyline({at(x1, y1, c[0]), at(x2, y1, c[1]), at(x2, y2, c[2]), at(x1, y2, c[3]), at(x1, y1, c[0])});
+        const Vertex corners[4] = {at(x1, y1, c[0]), at(x2, y1, c[1]), at(x2, y2, c[2]), at(x1, y2, c[3])};
+        r_.add(Renderer::POINTS, corners, 4);
         return;
     }
     if (!rt_.dw.gen.plainShapes) {
@@ -921,18 +934,21 @@ void Graphics::drawPolyline(const std::vector<Vertex>& points) {
 
 void Graphics::drawTriangle(const double (&xy)[6], bool outline, uint32_t c1, uint32_t c2, uint32_t c3, double a) {
     const uint32_t c[3] = {c1, c2, c3};
-    const double shift = outline ? shapeShift() : 0;
+    const double shift = outline ? shapeShift() : fillShift();
     primitiveBegin(outline ? 3 : 4);
     for (int i = 0; i < (outline ? 4 : 3); i++) primitiveVertex(xy[i % 3 * 2] + shift, xy[i % 3 * 2 + 1] + shift, c[i % 3], a);
     primitiveEnd();
 }
 
-double Graphics::shapeShift() const { return rt_.dw.gen.plainShapes ? 0 : 0.01; }
+// (Measured with GameMaker 2022 LTS on macOS and on Windows.)
+double Graphics::shapeShift() const { return rt_.dw.gen.plainShapes ? 0 : rt_.dw.gen.windowsShapes ? 0.995 : 0.01; }
+double Graphics::fillShift() const { return rt_.dw.gen.windowsShapes ? 1 : 0; }
 
-void Graphics::drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a) {
+void Graphics::drawLine(double x1, double y1, double x2, double y2, double width, uint32_t c1, uint32_t c2, double a,
+                        bool wide) {
     const double shift = shapeShift();
     x1 += shift, y1 += shift, x2 += shift, y2 += shift;
-    if (width == 1) {
+    if (width == 1 && !(wide && rt_.dw.gen.windowsShapes)) {
         auto at = [&](double x, double y, uint32_t c) {
             return Vertex{static_cast<float>(x), static_cast<float>(y), static_cast<float>(drawZ), packColor(c, a), 0, 0};
         };
@@ -967,14 +983,15 @@ void Graphics::drawEllipse(double x1, double y1, double x2, double y2, bool outl
     r_.setTexture(r_.whiteTexture());
     std::vector<Vertex> v;
     if (outline) {
-        const double shift = shapeShift();
+        const double shift = shapeShift(), sx = rt_.dw.gen.windowsShapes ? 0.998 : -shift, sy = rt_.dw.gen.windowsShapes ? 0.998 : shift;
         for (int i = 0; i <= n; i++) {
             double t = 2 * M_PI * i / n;
-            v.push_back({static_cast<float>(cx + rx * std::cos(t) - shift), static_cast<float>(cy + ry * std::sin(t) + shift), 0, outer, 0, 0});
+            v.push_back({static_cast<float>(cx + rx * std::cos(t) + sx), static_cast<float>(cy + ry * std::sin(t) + sy), 0, outer, 0, 0});
         }
         drawPolyline(v);
         return;
     }
+    cx += fillShift(), cy += fillShift();
     for (int i = 0; i < n; i++) {
         double t0 = 2 * M_PI * i / n, t1 = 2 * M_PI * (i + 1) / n;
         double ax = cx + rx * std::cos(t0), ay = cy + ry * std::sin(t0);

@@ -338,18 +338,20 @@ static void roundRect(Runner& rt, double x1, double y1, double x2, double y2, do
     if (outline) {
         // Straight sides at whole coordinates lie between two pixels: older versions fill the outer ones.
         const double shift = G.shapeShift(), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        const double low = rt.dw.gen.windowsShapes ? shift : -shift, high = rt.dw.gen.windowsShapes ? 2 - shift : shift;
         for (auto& p : pts) {
-            p.first += p.first < cx ? -shift : shift;
-            p.second += p.second < cy ? -shift : shift;
+            p.first += p.first < cx ? low : high;
+            p.second += p.second < cy ? low : high;
         }
         pts.push_back(pts[0]);
         G.primitiveBegin(3);  // pr_linestrip
         for (auto& p : pts) G.primitiveVertex(p.first, p.second, c2, G.alpha);
     } else {
         G.primitiveBegin(6);  // pr_trianglefan
-        G.primitiveVertex((x1 + x2) / 2, (y1 + y2) / 2, c1, G.alpha);
-        for (auto& p : pts) G.primitiveVertex(p.first, p.second, c2, G.alpha);
-        G.primitiveVertex(pts[0].first, pts[0].second, c2, G.alpha);
+        const double shift = G.fillShift();
+        pts.push_back(pts[0]);
+        G.primitiveVertex((x1 + x2) / 2 + shift, (y1 + y2) / 2 + shift, c1, G.alpha);
+        for (auto& p : pts) G.primitiveVertex(p.first + shift, p.second + shift, c2, G.alpha);
     }
     G.primitiveEnd();
 }

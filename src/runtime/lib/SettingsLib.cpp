@@ -206,14 +206,18 @@ GMFN(gpu_set_state) {
 
 // ---- drawing
 
-GMFN(draw_button) {  // (x1, y1, x2, y2, up): a filled rectangle with lit and shaded edges
-    double x1 = D(0), y1 = D(1), x2 = D(2), y2 = D(3);
-    uint32_t lit = B(4) ? 0xFFFFFF : 0x404040, shade = B(4) ? 0x404040 : 0xFFFFFF;
-    G.drawLine(x1, y1, x2, y1, 2, lit, lit, G.alpha);
-    G.drawLine(x1, y1, x1, y2, 2, lit, lit, G.alpha);
-    G.drawLine(x2, y1, x2, y2, 2, shade, shade, G.alpha);
-    G.drawLine(x2, y2, x1, y2, 2, shade, shade, G.alpha);
-    G.drawRect(x1, y1, x2, y2, false, G.color, G.color, G.color, G.color, G.alpha);
+GMFN(draw_button) {  // (x1, y1, x2, y2, up): a lit and a shaded triangle, and a rectangle over them, two pixels in
+    const double x1 = D(0), y1 = D(1), x2 = D(2), y2 = D(3), s = std::max(G.fillShift(), G.shapeShift());
+    const uint32_t upper = B(4) ? 0xFFFFFF : 0x808080, lower = B(4) ? 0x808080 : 0xFFFFFF;
+    G.primitiveBegin(4);  // pr_trianglelist
+    G.primitiveVertex(x1 + s, y1 + s, upper, G.alpha);
+    G.primitiveVertex(x2 + s, y1 + s, upper, G.alpha);
+    G.primitiveVertex(x1 + s, y2 + s, upper, G.alpha);
+    G.primitiveVertex(x2 + s, y1 + s, lower, G.alpha);
+    G.primitiveVertex(x2 + s, y2 + s, lower, G.alpha);
+    G.primitiveVertex(x1 + s, y2 + s, lower, G.alpha);
+    G.primitiveEnd();
+    G.drawRect(x1 + 2, y1 + 2, x2 - 2, y2 - 2, false, G.color, G.color, G.color, G.color, G.alpha);
     return Value();
 }
 GMFN(draw_get_circle_precision) { return Value(static_cast<double>(G.circlePrecision)); }

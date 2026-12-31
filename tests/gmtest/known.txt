@@ -35,7 +35,6 @@ net.seen.client: the order when a socket number is used again
 net.seen.late: the same
 net.seen.server: other_port is a new number in every run
 net.seen.raw_server: the same
-draw.shape.button: GameMaker's macOS runner draws the button garbled
 draw.text.default_picture: the built-in font is another typeface
 draw.surface.formats: which formats exist depends on the graphics driver
 draw.world.getpixel: GameMaker reads the screen before its last batch is drawn

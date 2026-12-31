@@ -17,6 +17,8 @@
 namespace gm {
 
 std::unique_ptr<DataWin> DataWin::load(const std::string& path) {
+    // Only the file's name tells which platform a game was built for.
+    const bool windowsBuild = path.size() >= 4 && path.compare(path.size() - 4, 4, ".win") == 0;
 #ifdef GMR_MMAP
     int fd = open(path.c_str(), O_RDONLY);
     struct stat st;
@@ -26,6 +28,7 @@ std::unique_ptr<DataWin> DataWin::load(const std::string& path) {
         if (m != MAP_FAILED) {
             auto dw = std::unique_ptr<DataWin>(new DataWin());
             dw->mapped_ = m;
+            dw->windowsBuild_ = windowsBuild;
             dw->mappedSize_ = static_cast<size_t>(st.st_size);
             dw->r_ = Reader(static_cast<const uint8_t*>(m), dw->mappedSize_);
             dw->parse();
@@ -40,11 +43,12 @@ std::unique_ptr<DataWin> DataWin::load(const std::string& path) {
     std::vector<uint8_t> buf(static_cast<size_t>(f.tellg()));
     f.seekg(0);
     f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
-    return fromBuffer(std::move(buf));
+    return fromBuffer(std::move(buf), windowsBuild);
 }
 
-std::unique_ptr<DataWin> DataWin::fromBuffer(std::vector<uint8_t> buffer) {
+std::unique_ptr<DataWin> DataWin::fromBuffer(std::vector<uint8_t> buffer, bool windowsBuild) {
     auto dw = std::unique_ptr<DataWin>(new DataWin());
+    dw->windowsBuild_ = windowsBuild;
     dw->buf_ = std::move(buffer);
     dw->r_ = Reader(dw->buf_.data(), dw->buf_.size());
     dw->parse();
@@ -135,6 +139,7 @@ void DataWin::parse() {
     // 2023.11 came out on 4 December 2023; from 2023.2 on only the day tells what came before it.
     gen.blendedCopies = gen.gms2 && !hasChunk("UILR") && (!hasChunk("PSEM") || gen.builtAt < 1701648000);
     gen.plainShapes = hasChunk("UILR") && !(options.flags & OPT_LEGACY_SHAPES);
+    gen.windowsShapes = !gen.plainShapes && (hasChunk("UILR") || windowsBuild_);
     if (hasChunk("TXTR")) withChunk("TXTR", [&] { parseTXTR(at("TXTR").offset, at("TXTR").size); });
     if (hasChunk("TGIN")) withChunk("TGIN", [&] { parseTGIN(at("TGIN").offset); });
     if (hasChunk("TPAG")) withChunk("TPAG", [&] { parseTPAG(at("TPAG").offset); });

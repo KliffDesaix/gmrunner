@@ -61,9 +61,14 @@ with 2022 LTS: their projects are in `tests/gmtest/gmtest-<version>`, their resu
 in its results and not compared. gmRunner matches 2026 and 2024.14. It doesn't match 2022 LTS yet, so
 GitHub doesn't run that one.
 
+`GMTEST_VERSION=2022-windows` (only with `--prebuilt`) compares the same game with what 2022 LTS does on
+Windows. Older versions draw most shapes a pixel further right and down there, and gmRunner follows that
+in games whose file is a `data.win`.
+
 Changed tests need a new run in each version of GameMaker: open `tests/gmtest/gmtest/gmtest.yyp`, press Run, wait
 until the window closes. A test that crashes GameMaker ends the run; started again, it notes the
-crash and goes on with the next test. The drawing tests need a GPU, so only Macs that have one compare them.
+crash and goes on with the next test. The drawing tests need a GPU, so only Macs that have one compare them. On Linux, `GMTEST_SOFTWARE=1`
+runs most of them with Mesa's software OpenGL instead (needs `xvfb`).
 
 ## Testing options
 

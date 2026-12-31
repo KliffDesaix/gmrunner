@@ -168,8 +168,13 @@ GMFN(background_create_gradient) {  // (w, h, from, to, how)
             case 1: down(0, h, b, a); break;
             case 2: {  // from the middle to the edges
                 const double edge[9][2] = {{0, y}, {0, 0}, {x, 0}, {w, 0}, {w, y}, {w, h}, {x, h}, {0, h}, {0, y}};
-                for (int i = 0; i < 8; i++)
-                    G.drawTriangle({x, y, edge[i][0], edge[i][1], edge[i + 1][0], edge[i + 1][1]}, false, a, b, b, 1);
+                G.primitiveBegin(4);  // pr_trianglelist (draw_triangle would move them on Windows)
+                for (int i = 0; i < 8; i++) {
+                    G.primitiveVertex(x, y, a, 1);
+                    G.primitiveVertex(edge[i][0], edge[i][1], b, 1);
+                    G.primitiveVertex(edge[i + 1][0], edge[i + 1][1], b, 1);
+                }
+                G.primitiveEnd();
                 break;
             }
             case 3:

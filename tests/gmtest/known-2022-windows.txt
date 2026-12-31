@@ -1,0 +1,5 @@
+# Results that only differ from GameMaker 2022 LTS's on Windows (see known.txt and known-2022.txt), and why.
+array.sort_mixed: numbers and strings together have no order; each platform's sort leaves them differently
+list.sort_mixed: the same
+array.sort_fractions: the same, for a function that returns fractions (GameMaker 2022 takes them for 0)
+set.highscores: GameMaker shows a score it never set for an empty place
