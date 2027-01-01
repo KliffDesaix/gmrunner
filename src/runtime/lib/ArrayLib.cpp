@@ -64,6 +64,7 @@ Value call(Runner& rt, Instance* self, Instance* other, const Value& fn, std::in
 // Same value for array_unique / array_union / array_intersection (JavaScript Set semantics).
 bool sameValue(const Value& a, const Value& b) {
     if (a.isString() || b.isString()) return a.isString() && b.isString() && a.str() == b.str();
+    if (a.isSelf() || b.isSelf()) return a.isSelf() && b.isSelf() && a.num() == b.num();
     if (a.isNumeric() && b.isNumeric()) return a.num() == b.num();
     if (a.isArray() || b.isArray()) return a.arr() == b.arr();
     if (a.isObject() || b.isObject()) return a.obj() == b.obj();
@@ -79,12 +80,11 @@ int compareValues(const Value& a, const Value& b) {
         int c = a.str().compare(b.str());
         return c < 0 ? -1 : c > 0 ? 1 : 0;
     }
+    if (a.isSelf() || b.isSelf()) return a.isSelf() && b.isSelf() && a.toInt() == b.toInt() ? 0 : 1;
     if (a.isArray() || b.isArray()) return a.arr() == b.arr() ? 0 : 1;
     if (a.isObject() || b.isObject()) return a.obj() == b.obj() ? 0 : 1;
-    if (a.isMethod() || b.isMethod()) {
-        const GMMethod *x = a.method(), *y = b.method();
-        return x && y && x->code == y->code && x->builtin == y->builtin ? 0 : 1;
-    }
+    if ((a.isMethod() && !(a.isFunctionRef() && b.isNumeric())) || (b.isMethod() && !(b.isFunctionRef() && a.isNumeric())))
+        return a.isMethod() && b.isMethod() && sameFunction(*a.method(), *b.method()) ? 0 : 1;
     if (a.type() == VT::Ptr || b.type() == VT::Ptr) return a.type() == b.type() && a.rawPtr() == b.rawPtr() ? 0 : 1;
     if (a.isUndefined() || b.isUndefined()) return a.type() == b.type() ? 0 : -1;
     if (a.type() == VT::Int64 && b.type() == VT::Int64) return a.rawInt() < b.rawInt() ? -1 : a.rawInt() > b.rawInt() ? 1 : 0;

@@ -18,22 +18,27 @@ class Runner;
 
 // ---- ds_*
 
+// The key of a map: strings by their text, numbers (ids and functions too) by their value, anything
+// else as the thing it is.
 struct ValueKey {
-    bool isString;
-    double num;
-    std::string str;
+    Value v;
+    static ValueKey of(const Value& v) { return {v}; }
+    bool isNumber() const { return v.isNumeric() || v.isFunctionRef(); }
     bool operator==(const ValueKey& o) const {
-        return isString == o.isString && (isString ? str == o.str : num == o.num);
+        if (v.isString() || o.v.isString()) return v.isString() && o.v.isString() && v.str() == o.v.str();
+        if (isNumber() && o.isNumber()) {
+            if (v.num() != o.v.num()) return false;
+            // An id matches its number, but not the same number as an id of something else.
+            return v.isRef() && o.v.isRef() ? v.refKind() == o.v.refKind() : !v.isSelf() && !o.v.isSelf();
+        }
+        return v.type() == o.v.type() && (v.isUndefined() || v.rawPtr() == o.v.rawPtr());
     }
-    static ValueKey of(const Value& v) {
-        if (v.isString()) return {true, 0, v.str()};
-        return {false, v.num(), {}};
-    }
-    Value toValue() const { return isString ? Value(str) : Value(num); }
 };
 struct ValueKeyHash {
     size_t operator()(const ValueKey& k) const {
-        return k.isString ? std::hash<std::string>()(k.str) : std::hash<double>()(k.num);
+        if (k.v.isString()) return std::hash<std::string>()(k.v.str());
+        if (k.isNumber()) return std::hash<double>()(k.v.num());
+        return k.v.isUndefined() ? 0 : std::hash<void*>()(k.v.rawPtr());
     }
 };
 
@@ -46,10 +51,23 @@ struct DsMap {
     std::unordered_map<ValueKey, Value, ValueKeyHash> values;
     std::vector<ValueKey> order;  // insertion order for ds_map_find_first/next
     std::unordered_map<ValueKey, uint8_t, ValueKeyHash> marks;
-    void set(const Value& k, const Value& v) {
+    bool set(const Value& k, const Value& v) {  // whether the key was there
         ValueKey key = ValueKey::of(k);
-        if (!values.count(key)) order.push_back(key);
-        values[key] = v;
+        auto [it, fresh] = values.try_emplace(key, v);
+        if (fresh) {
+            order.push_back(key);
+            return false;
+        }
+        it->second = v;
+        if (it->first.v.type() != k.type()) {  // the key is the new one from now on: an id for its number
+            auto node = values.extract(it);
+            if (!values.count(key)) {  // (unless a number is two ids at once)
+                std::replace(order.begin(), order.end(), node.key(), key);
+                node.key() = key;
+            }
+            values.insert(std::move(node));
+        }
+        return true;
     }
 };
 

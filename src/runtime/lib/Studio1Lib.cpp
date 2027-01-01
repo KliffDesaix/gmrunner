@@ -302,9 +302,9 @@ static bool numbers(const Value& v, size_t count) {
     if (!a || a->rows.empty() || a->rows[0].size() < count) return false;
     return std::all_of(a->rows[0].begin(), a->rows[0].begin() + static_cast<long>(count), [](const Value& n) { return n.isNumeric(); });
 }
-GMFN(is_vec3) { return yesNo(numbers(ARG(0), 3)); }
-GMFN(is_vec4) { return yesNo(numbers(ARG(0), 4)); }
-GMFN(is_matrix) { return yesNo(numbers(ARG(0), 16)); }
+GMFN(is_vec3) { return newerYesNo(numbers(ARG(0), 3)); }
+GMFN(is_vec4) { return newerYesNo(numbers(ARG(0), 4)); }
+GMFN(is_matrix) { return newerYesNo(numbers(ARG(0), 16)); }
 
 void registerStudio1Builtins(Runner& rt) {
     GMREG(background_exists); GMREG(background_get_uvs); GMREG(background_get_texture); GMREG(background_save);

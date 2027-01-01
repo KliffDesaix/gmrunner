@@ -12,7 +12,7 @@ namespace gm {
 static double gDsPrecision = 0.00001;  // ds_set_precision
 
 static bool valueEq(const Value& a, const Value& b) {
-    if (a.isNumeric() && b.isNumeric()) return std::fabs(a.num() - b.num()) <= gDsPrecision;
+    if (a.isNumeric() && b.isNumeric() && !a.isSelf() && !b.isSelf()) return std::fabs(a.num() - b.num()) <= gDsPrecision;
     return compareValues(a, b) == 0;  // in GMS2 "5" is 5
 }
 GMFN(ds_set_precision) { gDsPrecision = D(0); return Value(); }
@@ -190,10 +190,8 @@ static Value mapAddMarked(Runner& rt, Value* args, int argc, uint8_t kind, bool 
     DsMap* m = map(rt, ARG(0));
     if (!m) return boolV(false);
     ValueKey k = ValueKey::of(ARG(1));
-    bool exists = m->values.count(k) != 0;
-    if (exists && !replace) return boolV(false);
-    if (!exists) m->order.push_back(k);
-    m->values[k] = ARG(2);
+    if (!replace && m->values.count(k)) return boolV(false);
+    m->set(ARG(1), ARG(2));
     m->marks[k] = kind;
     return boolV(true);
 }
@@ -241,10 +239,10 @@ GMFN(ds_map_add) {
 }
 GMFN(ds_map_replace) {
     DsMap* m = map(rt, ARG(0));
-    if (!m) return Value();
-    ValueKey k = ValueKey::of(ARG(1));
-    if (!m->values.count(k)) m->order.push_back(k);
-    m->values[k] = ARG(2);
+    return m ? boolV(m->set(ARG(1), ARG(2))) : Value();
+}
+GMFN(ds_map_set) {
+    fn_ds_map_replace(rt, self, other, argc, args);
     return Value();
 }
 GMFN(ds_map_set_post) {  // `map[? k] = v`, returning v
@@ -261,7 +259,7 @@ static Value mapToArray(Runner& rt, Value* args, int argc, bool keys) {
         for (const ValueKey& k : m->order) {
             auto it = m->values.find(k);
             if (it == m->values.end()) continue;
-            a->rows[0].push_back(keys ? (k.isString ? Value(k.str) : Value(k.num)) : it->second);
+            a->rows[0].push_back(keys ? k.v : it->second);
         }
     return arr;
 }
@@ -292,27 +290,27 @@ GMFN(ds_map_clear) {
 GMFN(ds_map_find_first) {
     DsMap* m = map(rt, ARG(0));
     if (!m || m->order.empty()) return Value();
-    return m->order.front().toValue();
+    return m->order.front().v;
 }
 GMFN(ds_map_find_next) {
     DsMap* m = map(rt, ARG(0));
     if (!m) return Value();
     ValueKey k = ValueKey::of(ARG(1));
     for (size_t i = 0; i + 1 < m->order.size(); i++)
-        if (m->order[i] == k) return m->order[i + 1].toValue();
+        if (m->order[i] == k) return m->order[i + 1].v;
     return Value();
 }
 GMFN(ds_map_find_last) {
     DsMap* m = map(rt, ARG(0));
     if (!m || m->order.empty()) return Value();
-    return m->order.back().toValue();
+    return m->order.back().v;
 }
 GMFN(ds_map_find_previous) {
     DsMap* m = map(rt, ARG(0));
     if (!m) return Value();
     ValueKey k = ValueKey::of(ARG(1));
     for (size_t i = 1; i < m->order.size(); i++)
-        if (m->order[i] == k) return m->order[i - 1].toValue();
+        if (m->order[i] == k) return m->order[i - 1].v;
     return Value();
 }
 
@@ -695,7 +693,7 @@ void registerDsBuiltins(Runner& rt) {
     GMREG(ds_map_is_list); GMREG(ds_map_is_map); GMREG(ds_list_mark_as_list); GMREG(ds_list_mark_as_map);
     GMREG(ds_list_is_list); GMREG(ds_list_is_map);
     GMREG(ds_map_create); GMREG(ds_map_destroy); GMREG(ds_map_exists); GMREG(ds_map_add); GMREG(ds_map_replace);
-    GMALIAS(ds_map_set, ds_map_replace); GMREG(ds_map_set_post); GMALIAS(ds_map_set_pre, ds_map_set_post); GMREG(ds_map_keys_to_array); GMREG(ds_map_values_to_array); GMREG(ds_list_set_post); GMREG(ds_map_find_value); GMREG(ds_map_delete); GMREG(ds_map_size);
+    GMREG(ds_map_set); GMREG(ds_map_set_post); GMALIAS(ds_map_set_pre, ds_map_set_post); GMREG(ds_map_keys_to_array); GMREG(ds_map_values_to_array); GMREG(ds_list_set_post); GMREG(ds_map_find_value); GMREG(ds_map_delete); GMREG(ds_map_size);
     GMREG(ds_map_empty); GMREG(ds_map_clear); GMREG(ds_map_find_first); GMREG(ds_map_find_next);
     GMREG(ds_queue_create); GMREG(ds_queue_destroy); GMREG(ds_queue_clear); GMREG(ds_queue_enqueue);
     GMREG(ds_queue_dequeue); GMREG(ds_queue_head); GMREG(ds_queue_tail); GMREG(ds_queue_size); GMREG(ds_queue_empty);

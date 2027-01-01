@@ -13,7 +13,7 @@ namespace gm {
 namespace {
 
 enum Format : uint32_t { FMT_STACK = 103, FMT_QUEUE = 203, FMT_LIST = 303, FMT_MAP = 403, FMT_PRIORITY = 503, FMT_GRID = 603 };
-enum SavedType : uint32_t { SV_REAL = 0, SV_STRING = 1, SV_ARRAY = 2, SV_PTR = 3, SV_UNDEFINED = 5, SV_INT32 = 7, SV_INT64 = 10, SV_BOOL = 13 };
+enum SavedType : uint32_t { SV_REAL = 0, SV_STRING = 1, SV_ARRAY = 2, SV_PTR = 3, SV_UNDEFINED = 5, SV_STRUCT = 6, SV_INT32 = 7, SV_INT64 = 10, SV_BOOL = 13, SV_REF = 15 };
 
 struct Writer {
     std::string out;
@@ -28,6 +28,11 @@ struct Writer {
         for (uint8_t x : b) byte(x);
     }
     void u32(uint32_t v) { le(v); }
+    void ref(uint32_t kind, int32_t id) {
+        u32(SV_REF);
+        le(id);
+        u32(kind);
+    }
     void value(const Value& v) {
         switch (v.type()) {
             case VT::String:
@@ -38,7 +43,21 @@ struct Writer {
             case VT::Bool: u32(SV_BOOL); le(v.num()); break;
             case VT::Int32: u32(SV_INT32); le(v.toInt()); break;
             case VT::Int64: u32(SV_INT64); le(v.toInt64()); break;
-            case VT::Real: case VT::Ref: u32(SV_REAL); le(v.num()); break;
+            case VT::Ptr: u32(SV_PTR); le(static_cast<int64_t>(reinterpret_cast<intptr_t>(v.rawPtr()))); break;
+            case VT::Object: u32(SV_STRUCT); break;  // comes back as undefined
+            case VT::Method:
+                if (!v.isFunctionRef()) u32(SV_STRUCT);
+                else if (gTypedRefs && v.method()->script >= 0) ref(0x01000005, v.method()->script);
+                else u32(SV_REAL), le(v.num());
+                break;
+            case VT::Ref:
+                if (v.isSelf()) u32(SV_STRUCT);
+                else if (v.refKind() == RefKind::Instance) ref(gTypedRefs ? 0x04000001 : 0x7FF80000, v.toInt());
+                else if (v.refKind() == RefKind::DsList) ref(0x02000001, v.toInt());
+                else if (int asset = refAssetType(v.refKind()); asset >= 0) ref(0x01000000 | asset, v.toInt());
+                else u32(SV_REAL), le(v.num());
+                break;
+            case VT::Real: u32(SV_REAL); le(v.num()); break;
             case VT::Array: {
                 static const std::vector<Value> none;
                 const GMArray* a = v.arr();
@@ -90,6 +109,13 @@ struct Saved {
             case SV_REAL: return Value(le<double>());
             case SV_BOOL: return gRealBools ? Value::boolean(le<double>() != 0) : Value(le<double>());
             case SV_INT32: return Value(static_cast<double>(le<int32_t>()));
+            case SV_REF: {
+                int32_t id = le<int32_t>();
+                uint32_t kind = u32(), type = kind & 0xFFFFFF;
+                if (kind == 0x7FF80000 || kind == 0x04000001) return refV(RefKind::Instance, id);
+                if (kind == 0x02000001) return refV(RefKind::DsList, id);
+                return kind >> 24 == 1 ? VM::assetRef(static_cast<int>(type), id) : Value(static_cast<double>(id));
+            }
             case SV_INT64: case SV_PTR: return Value::i64(le<int64_t>());
             case SV_STRING: {
                 size_t n = std::min<size_t>(u32(), data.size() - p);
@@ -143,9 +169,7 @@ struct OldSaved {
 };
 
 void mapPut(DsMap* m, const Value& k, const Value& v) {
-    ValueKey key = ValueKey::of(k);
-    if (!m->values.count(key)) m->order.push_back(key);
-    m->values[key] = v;
+    m->set(k, v);
 }
 
 std::string mapToString(DsMap* m) {
@@ -153,7 +177,7 @@ std::string mapToString(DsMap* m) {
     w.u32(FMT_MAP);
     w.u32(static_cast<uint32_t>(m->order.size()));
     for (auto& k : m->order) {
-        w.value(k.toValue());
+        w.value(k.v);
         w.value(m->values[k]);
     }
     return w.out;

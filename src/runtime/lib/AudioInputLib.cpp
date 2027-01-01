@@ -72,7 +72,7 @@ GMFN(audio_play_sound_ext) {  // ({sound, priority, loop, gain, offset, pitch, e
     }
 GMFN(audio_emitter_create) { return Value(static_cast<double>(A.emitterCreate())); }
 GMFN(audio_emitter_free) { A.emitterFree(I(0)); return Value(); }
-GMFN(audio_emitter_exists) { return boolV(A.emitter(I(0)) != nullptr); }
+GMFN(audio_emitter_exists) { return newerYesNo(A.emitter(I(0)) != nullptr); }
 EMITTER_SET(audio_emitter_position, e->x = D(1); e->y = D(2); e->z = D(3))
 EMITTER_SET(audio_emitter_velocity, e->vx = D(1); e->vy = D(2); e->vz = D(3))
 EMITTER_SET(audio_emitter_falloff, e->ref = D(1); e->max = D(2); e->factor = D(3))
@@ -116,19 +116,19 @@ GMFN(audio_group_set_gain) { A.setGroupGain(I(0), D(1), D(2)); return Value(); }
 GMFN(audio_group_get_gain) { return Value(A.groupGain(I(0))); }
 GMFN(audio_group_stop_all) { A.stopGroup(I(0)); return Value(); }
 GMFN(audio_group_load_progress) { return Value(100.0); }
-GMFN(audio_group_is_loaded) { return yesNo(true); }
+GMFN(audio_group_is_loaded) { return newerYesNo(true); }
 // Sounds are always playable here, but loading still answers as YoYo's runners do: a group
 // (other than the default, 0) becoming loaded sends an Async Save/Load event with
 // type "audiogroup_load"; loading it again does nothing and returns false.
 static std::vector<bool> gGroupLoaded;
 GMFN(audio_group_load) {
     int g = I(0);
-    if (g <= 0 || static_cast<size_t>(g) >= rt.dw.audioGroups.size()) return boolV(false);
+    if (g <= 0 || static_cast<size_t>(g) >= rt.dw.audioGroups.size()) return newerYesNo(false);
     if (gGroupLoaded.size() <= static_cast<size_t>(g)) gGroupLoaded.resize(g + 1, false);
-    if (gGroupLoaded[g]) return boolV(false);
+    if (gGroupLoaded[g]) return newerYesNo(false);
     gGroupLoaded[g] = true;
     rt.queueAsync(72, {{"type", Value("audiogroup_load")}, {"group_id", Value(static_cast<double>(g))}});
-    return boolV(true);
+    return newerYesNo(true);
 }
 GMFN(audio_group_unload) {
     int g = I(0);
@@ -257,7 +257,7 @@ GMFN(sound_stop_all) { A.stopAll(); return Value(); }
 GMFN(sound_isplaying) { return boolV(A.isPlaying(I(0))); }
 GMFN(sound_volume) { A.setGain(I(0), D(1), 0); return Value(); }
 GMFN(audio_noop) { return Value(); }
-GMFN(audio_true) { return boolV(true); }
+GMFN(audio_true) { return yesNo(true); }
 
 // ---- keyboard
 // Key codes outside 0-255 (games store unbound controls as -4, noone) are never down, as in

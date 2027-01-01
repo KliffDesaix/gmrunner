@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -16,13 +17,13 @@ namespace gm {
 
 enum class VT : uint8_t { Real, String, Array, Undefined, Int32, Int64, Bool, Ptr, Object, Method, Ref };
 
-// What a VT::Ref refers to. References (handles) are ids with a type, for games made with
-// GameMaker 2024 or newer; in older games ids are plain numbers.
+// What a VT::Ref refers to. References (handles) are ids with a type: those of instances since
+// GameMaker 2022, all others since 2024; in older games ids are plain numbers.
 enum class RefKind : uint8_t {
     Object, Sprite, Sound, Room, Path, Script, Font, Timeline, Shader, Sequence, AnimCurve, ParticleSystem,
     Tileset, Instance, DsList, DsMap, DsGrid, DsStack, DsQueue, DsPriority, Buffer,
     Layer, Tilemap, Surface, ParticleType, ParticleEmitter, FlexPanel,
-    Self,  // `self` or `other` in an instance's code: a struct to typeof(), the instance's id otherwise
+    Self,  // `self` or `other` in an instance's code (or global): the instance as a struct, which isn't its id
 };
 extern const char* const kRefKindNames[];  // as string() writes them
 
@@ -86,6 +87,8 @@ public:
     bool isReal() const { return t_ == VT::Real; }
     bool isNumeric() const { return t_ == VT::Real || t_ == VT::Int32 || t_ == VT::Int64 || t_ == VT::Bool || t_ == VT::Ref; }
     bool isRef() const { return t_ == VT::Ref; }
+    bool isSelf() const { return t_ == VT::Ref && refKind() == RefKind::Self; }
+    bool isFunctionRef() const;  // a function by its name, not a method: a number to the game's code
     RefKind refKind() const { return static_cast<RefKind>(static_cast<uint64_t>(u_.i) >> 32); }
     bool isIntegral() const { return t_ == VT::Int32 || t_ == VT::Int64 || t_ == VT::Bool; }
 
@@ -94,6 +97,7 @@ public:
             case VT::Real: return u_.r;
             case VT::Int32: case VT::Int64: case VT::Bool: return static_cast<double>(u_.i);
             case VT::Ref: return static_cast<double>(static_cast<int32_t>(u_.i));
+            case VT::Method: return functionNumber();
             default: return 0.0;
         }
     }
@@ -138,6 +142,7 @@ private:
         if (counted(t_)) releaseCounted();
         t_ = VT::Undefined;
     }
+    double functionNumber() const;
     void retainCounted() const;
     void releaseCounted();
 
@@ -194,6 +199,7 @@ struct GMObject {
     std::shared_ptr<bool> alive;         // created on demand for weak references to this struct
     Value staticKeep;                    // static_set: keeps the static struct alive
     bool native = false;                 // the runner's own kind: struct_get_names and instanceof see nothing
+    const char* kind = nullptr;          // what instanceof says of GameMaker's own structs ("" for undefined)
     std::unique_ptr<GMWeakRef> weakRef;  // set when this struct is a weak reference
     ~GMObject();
 };
@@ -205,9 +211,20 @@ struct GMMethod {
     int32_t builtin = -1;  // FUNC index of a built-in, or -1
     int32_t script = -1;   // script asset index (for script_get_name / comparisons)
     bool isMethod = true;  // made by method() or a function literal, not a script's name
+    bool named = false;    // a built-in looked up by its name
+    bool isNumber() const;  // whether a function by its name is a number to the game's code, or a reference
     Value self;            // bound struct / instance id; undefined = use the caller's self
     std::shared_ptr<char> bound;  // the bound instance's methodToken (Instance.h)
 };
+
+inline bool Value::isFunctionRef() const { return t_ == VT::Method && !u_.m->isMethod; }
+
+// Whether two functions are the same to `==`: a method is one thing with an instance or struct to
+// run on, and those without are as good as their function.
+inline bool sameFunction(const GMMethod& a, const GMMethod& b) {
+    if (&a == &b) return true;
+    return a.isMethod == b.isMethod && a.self.isUndefined() && b.self.isUndefined() && a.code == b.code && a.builtin == b.builtin;
+}
 
 constexpr int64_t kArrayRowStride = 32000;
 
@@ -220,11 +237,22 @@ extern std::string_view (*gVarNameForString)(int32_t id);
 extern bool (*gStructToString)(GMObject* o, std::string& out);
 extern std::string_view (*gRefName)(RefKind kind, int32_t id);
 extern std::string_view (*gFunctionName)(const GMMethod& m);
-// GMS 2.3+: functions that answer yes or no return booleans rather than 1 and 0.
+extern std::string_view (*gCodeName)(const GMMethod& m);
+// The variables of what a RefKind::Self stands for.
+extern void (*gSelfVars)(int32_t id, const std::function<void(int32_t, const Value&)>& f);
+// GMS 2.3+: functions that answer yes or no return booleans rather than 1 and 0. Many (is_real,
+// ds_exists...) only do in newer versions, taken to be those since 2023.2 (known: not 2022, but 2024).
 extern bool gRealBools;
-// GameMaker 2024+: ids are references (VT::Ref).
+extern bool gMoreBools;
+// GameMaker 2022+: ids of instances are references (VT::Ref), and self is a struct.
+extern bool gInstanceRefs;
+// GameMaker 2024+: all ids are.
 extern bool gTypedRefs;
-// The id of something created: a reference in GameMaker 2024+, else a plain number.
-inline Value refV(RefKind kind, int32_t id) { return gTypedRefs ? Value::ref(kind, id) : Value(static_cast<double>(id)); }
+inline bool GMMethod::isNumber() const { return !isMethod && (!gTypedRefs || (builtin >= 0 && !named)); }
+// The id of something created: a reference where the game's version has them, else a plain number.
+inline Value refV(RefKind kind, int32_t id) {
+    bool ref = gTypedRefs || (gInstanceRefs && kind == RefKind::Instance && id >= 0);  // noone is -4
+    return ref ? Value::ref(kind, id) : Value(static_cast<double>(id));
+}
 
 }  // namespace gm

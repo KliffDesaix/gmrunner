@@ -102,7 +102,8 @@ public:
 
     // GMS 2.3 function values.
     Value functionValue(int32_t funcIndex);
-    Value builtinFunctionValue(std::string_view name);  // a built-in as a function value, or undefined           // FUNC entry -> unbound method value
+    Value builtinFunctionValue(std::string_view name);  // a built-in as a function value, or undefined
+    size_t builtinCount() const { return builtins_.size(); }
     Value scriptValue(int32_t scriptIndex);           // script asset -> unbound method value
     // A function by the name the game's code has for it: the game's own, or a built-in; else undefined.
     Value functionNamed(const std::string& name);
@@ -118,6 +119,9 @@ public:
     Value exceptionValue(const std::exception& e, int32_t code, Instance* self);
     Instance* staticScope(int32_t code);  // the static scope of a function (by code entry)
     int32_t staticOwner(const Instance* scope) const;  // the code entry whose static scope this is, or -1
+    // The variables of an instance (or global) as those of a struct.
+    void selfVars(int32_t id, const std::function<void(int32_t, const Value&)>& f);
+    bool catching() const;  // whether a try block would get an error now
     int32_t currentCode() const { return frames_.empty() ? -1 : frames_.back()->codeIndex; }
     // An asset in code as a value: a reference or its index.
     static Value assetRef(int assetType, int32_t index);

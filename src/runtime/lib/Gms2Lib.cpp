@@ -27,11 +27,11 @@ namespace gm {
 
 static Value selfRef(Runner& rt, Instance* inst) {
     Value v = rt.vm.selfValue(inst);
-    return gTypedRefs && v.isNumeric() && v.num() >= 100000 ? Value::ref(RefKind::Self, v.toInt()) : v;
+    return gInstanceRefs && v.isNumeric() && v.num() >= 100000 ? Value::ref(RefKind::Self, v.toInt()) : v;
 }
 GMFN(gml_this) { return selfRef(rt, self); }
 GMFN(gml_other) { return selfRef(rt, other); }
-GMFN(gml_global) { return Value(static_cast<double>(INST_GLOBAL)); }
+GMFN(gml_global) { return gTypedRefs ? Value::ref(RefKind::Self, INST_GLOBAL) : Value(static_cast<double>(INST_GLOBAL)); }
 GMFN(gml_new_array) {
     Value arr = Value::newArray();
     GMArray* a = arr.writableArray();
@@ -84,11 +84,12 @@ GMFN(gml_copy_static) {
 GMFN(method) { return rt.vm.bindMethod(ARG(0), ARG(1), self); }
 GMFN(method_get_self) {
     GMMethod* m = ARG(0).method();
-    return m ? m->self : Value();
+    if (!m || !gTypedRefs || !m->self.isReal() || m->self.num() < 100000) return m ? m->self : Value();
+    return refV(RefKind::Instance, m->self.toInt());
 }
 GMFN(method_get_index) {
     GMMethod* m = ARG(0).method();
-    if (!m) return Value();
+    if (!m || !m->isMethod) return Value();
     auto* copy = new GMMethod(*m);
     copy->rc = 0;
     copy->self = Value();
@@ -96,8 +97,12 @@ GMFN(method_get_index) {
     copy->isMethod = false;
     return Value::fromMethod(copy);
 }
-GMFN(is_method) { return yesNo(ARG(0).isMethod() && ARG(0).method()->isMethod); }
-GMFN(is_struct) { return yesNo(ARG(0).isObject()); }
+static bool isBoundMethod(const Value& v) { return v.isMethod() && !v.isFunctionRef(); }
+GMFN(is_method) { return newerYesNo(isBoundMethod(ARG(0))); }
+// Methods are structs to it; self isn't one.
+GMFN(is_struct) {
+    return newerYesNo(ARG(0).isObject() || (ARG(0).isSelf() && ARG(0).toInt() == INST_GLOBAL) || (gRealBools && isBoundMethod(ARG(0))));
+}
 GMFN(bool) { return Value::boolean(rt.vm.truth(ARG(0))); }
 // 2024 compilers index a call's result through this: f()[i].
 GMFN(gml_array_get) {
@@ -108,11 +113,22 @@ GMFN(gml_array_get) {
         throw GMLError("array index out of range: " + std::to_string(i));
     return a->rows[0][static_cast<size_t>(i)];
 }
-GMFN(is_callable) { return yesNo(ARG(0).isMethod()); }
+GMFN(is_callable) {  // a number can be a function's
+    if (!ARG(0).isNumeric() || ARG(0).isRef()) return yesNo(ARG(0).isMethod());
+    int i = I(0);
+    return yesNo(i >= 100000 ? static_cast<size_t>(i) - 100000 < rt.dw.scripts.size() : i >= 0 && static_cast<size_t>(i) < rt.vm.builtinCount());
+}
 // Unlike is_real, true for references to assets and instances too, but not for "self" (a struct).
-GMFN(is_numeric) { return yesNo(ARG(0).isNumeric() && !(ARG(0).isRef() && ARG(0).refKind() == RefKind::Self)); }
-GMFN(is_nan) { return yesNo(ARG(0).isNumeric() && std::isnan(ARG(0).num())); }
-GMFN(is_infinity) { return yesNo(ARG(0).isNumeric() && std::isinf(ARG(0).num())); }
+GMFN(is_numeric) { return newerYesNo((ARG(0).isNumeric() && !ARG(0).isSelf()) || (gRealBools && ARG(0).isFunctionRef())); }
+GMFN(is_nan) {
+    const Value& v = ARG(0);
+    if (v.isNumeric() || !gRealBools) return yesNo(v.isNumeric() && std::isnan(v.num()));
+    if (!v.isString()) return yesNo(!v.isFunctionRef() && v.type() != VT::Ptr);
+    char* end = nullptr;  // text that isn't a number is none
+    std::strtod(v.str().c_str(), &end);
+    return yesNo(end == v.str().c_str());
+}
+GMFN(is_infinity) { return newerYesNo(ARG(0).isNumeric() && std::isinf(ARG(0).num())); }
 GMFN(typeof) {
     switch (ARG(0).type()) {
         case VT::Real: return Value("number");
@@ -124,8 +140,11 @@ GMFN(typeof) {
         case VT::Bool: return Value("bool");
         case VT::Ptr: return Value("ptr");
         case VT::Object: return Value("struct");
-        case VT::Method: return Value(gTypedRefs && !ARG(0).method()->isMethod ? "ref" : "method");
-        case VT::Ref: return Value(ARG(0).refKind() == RefKind::Self ? "struct" : "ref");
+        case VT::Method: {
+            const GMMethod& m = *ARG(0).method();
+            return Value(m.isMethod ? "method" : m.isNumber() ? "number" : "ref");
+        }
+        case VT::Ref: return Value(ARG(0).isSelf() ? "struct" : "ref");
     }
     return Value("unknown");
 }
@@ -183,7 +202,7 @@ GMFN(variable_clone) {
     return cloneValue(rt, ARG(0), argc > 1 ? std::max(0, I(1)) : 128, seen);
 }
 
-// handle_parse("ref sprite 3") -> the handle (a plain id here); an asset name may replace the number.
+// handle_parse("ref sprite 3") -> the handle; an asset name may replace the number.
 GMFN(handle_parse) {
     std::string s = S(0);
     if (s.rfind("ref ", 0) != 0) return Value();
@@ -194,18 +213,21 @@ GMFN(handle_parse) {
     if (rest.empty()) return Value();
     char* end = nullptr;
     double n = std::strtod(rest.c_str(), &end);
-    if (end && *end == 0) return Value(n);
+    int kind = 0;
+    while (kind < static_cast<int>(RefKind::Self) && type != kRefKindNames[kind]) kind++;
+    bool known = kind < static_cast<int>(RefKind::Self);
+    if (end && *end == 0) return known ? refV(static_cast<RefKind>(kind), static_cast<int32_t>(n)) : Value(n);
     auto find = [&](const auto& list) -> Value {
         for (size_t i = 0; i < list.size(); i++)
-            if (list[i].name == rest) return Value(static_cast<double>(i));
-        return Value(-1.0);
+            if (list[i].name == rest) return refV(static_cast<RefKind>(kind), static_cast<int32_t>(i));
+        return refV(static_cast<RefKind>(kind), -1);
     };
     if (type == "object") return find(rt.dw.objects);
     if (type == "sprite") return find(rt.dw.sprites);
     if (type == "sound") return find(rt.dw.sounds);
     if (type == "room") return find(rt.dw.rooms);
     if (type == "path") return find(rt.dw.paths);
-    if (type == "script") return find(rt.dw.scripts);
+    if (type == "script") return rt.vm.functionNamed(rest);
     if (type == "font") return find(rt.dw.fonts);
     if (type == "timeline") return find(rt.dw.timelines);
     if (type == "shader") return find(rt.dw.shaders);
@@ -240,13 +262,18 @@ GMFN(gml_set_static) {
 static std::string functionName(Runner& rt, int32_t code) {
     std::string n(rt.dw.code[code].name);
     if (n.rfind("gml_Script_", 0) == 0) n = n.substr(11);
-    size_t at = n.find('@');
+    if (n.rfind("___struct___", 0) == 0) return "struct";  // a struct literal
+    size_t at = n.rfind("anon@", 0) == 0 ? std::string::npos : n.find('@');  // functions without a name keep all of it
     return at == std::string::npos ? n : n.substr(0, at);
 }
 // instanceof(struct): the name of the constructor that made it, "struct" for a struct literal.
 GMFN(instanceof) {
+    if (ARG(0).isSelf()) return Value(ARG(0).toInt() == INST_GLOBAL ? "struct" : "instance");
+    if (isBoundMethod(ARG(0))) return Value("function");
     GMObject* o = ARG(0).obj();
     if (!o || o->native) return Value();
+    if (o->weakRef) return Value("weakref");
+    if (o->kind) return *o->kind ? Value(o->kind) : Value();
     const char* plain = rt.dw.gen.gms23 ? "struct" : "Object";
     if (!o->inst->staticParent) return Value(plain);
     int32_t code = rt.vm.staticOwner(o->inst->staticParent);
@@ -374,6 +401,7 @@ GMFN(array_resize) {
     return Value();
 }
 static bool valuesEqual(const Value& a, const Value& b) {
+    if (a.isRef() && b.isRef() && a.refKind() != b.refKind()) return false;
     if (!a.isArray() || !b.isArray()) return compareValues(a, b) == 0;
     auto *x = row(a), *y = row(b);
     if (x->size() != y->size()) return false;
@@ -697,23 +725,23 @@ GMFN(asset_get_index) {
             if (list[i].name == n) return static_cast<int>(i);
         return -1;
     };
+    // GMS 2.3+: scripts are functions.
+    auto found = [](int type, int i) { return VM::assetRef(type, i); };
     int i;
-    if ((i = find(rt.dw.objects)) >= 0) return Value(static_cast<double>(i));
+    if ((i = find(rt.dw.objects)) >= 0) return found(0, i);
     // The last sprite of that name: one from texturegroup_add goes before the game's own.
     for (i = static_cast<int>(rt.dw.sprites.size()) - 1; i >= 0; i--)
-        if (rt.dw.sprites[i].name == n && !rt.dw.sprites[i].deleted) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.sounds)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.rooms)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.backgrounds)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.paths)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.scripts)) >= 0) return Value(static_cast<double>(i));
-    // GMS 2.3+: functions, whose names in the data have a prefix.
-    n = "gml_Script_" + n;
-    if ((i = find(rt.dw.scripts)) >= 0) return Value(static_cast<double>(i));
-    n.erase(0, 11);
-    if ((i = find(rt.dw.fonts)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.timelines)) >= 0) return Value(static_cast<double>(i));
-    if ((i = find(rt.dw.shaders)) >= 0) return Value(static_cast<double>(i));
+        if (rt.dw.sprites[i].name == n && !rt.dw.sprites[i].deleted) return found(1, i);
+    if ((i = find(rt.dw.sounds)) >= 0) return found(2, i);
+    if ((i = find(rt.dw.rooms)) >= 0) return found(3, i);
+    if ((i = find(rt.dw.backgrounds)) >= 0) return found(13, i);
+    if ((i = find(rt.dw.paths)) >= 0) return found(4, i);
+    if (!rt.dw.gen.gms23 && (i = find(rt.dw.scripts)) >= 0) return Value(static_cast<double>(i));
+    if (rt.dw.gen.gms23)
+        if (Value f = rt.vm.functionNamed(n); f.isMethod() && (f.method()->builtin < 0 || gTypedRefs)) return f;
+    if ((i = find(rt.dw.fonts)) >= 0) return found(6, i);
+    if ((i = find(rt.dw.timelines)) >= 0) return found(7, i);
+    if ((i = find(rt.dw.shaders)) >= 0) return found(8, i);
     return Value(-1.0);
 }
 // asset_get_type(name): asset_* constants are 0 object, 1 sprite, 2 sound, 3 room, then (GameMaker
@@ -734,9 +762,11 @@ GMFN(asset_get_type) {
     if (has(rt.dw.sprites)) return Value(1.0);
     if (has(rt.dw.sounds)) return Value(2.0);
     if (has(rt.dw.rooms)) return Value(3.0);
-    if (has(rt.dw.backgrounds)) return Value(modern ? 13.0 : 4.0);
+    if (has(rt.dw.backgrounds)) return Value(modern ? 13.0 : rt.dw.hasChunk("FEAT") ? 9.0 : 4.0);
     if (has(rt.dw.paths)) return Value(modern ? 4.0 : 5.0);
     if (has(rt.dw.scripts)) return Value(modern ? 5.0 : 6.0);
+    if (rt.dw.gen.gms23)
+        if (Value f = rt.vm.functionNamed(n); f.isMethod() && (f.method()->builtin < 0 || modern)) return Value(modern ? 5.0 : 6.0);
     if (has(rt.dw.fonts)) return Value(modern ? 6.0 : 7.0);
     if (has(rt.dw.timelines)) return Value(modern ? 7.0 : 8.0);
     if (has(rt.dw.shaders)) return Value(modern ? 8.0 : 10.0);
@@ -794,14 +824,14 @@ GMFN(draw_triangle_color) {
 GMFN(ds_exists) {
     int id = I(0);
     switch (I(1)) {
-        case 1: return yesNo(rt.ds->maps.get(id) != nullptr);
-        case 2: return yesNo(rt.ds->lists.get(id) != nullptr);
-        case 3: return yesNo(rt.ds->stacks.get(id) != nullptr);
-        case 4: return yesNo(rt.ds->queues.get(id) != nullptr);
-        case 5: return yesNo(rt.ds->grids.get(id) != nullptr);
-        case 6: return yesNo(rt.ds->priorities.get(id) != nullptr);
+        case 1: return newerYesNo(rt.ds->maps.get(id) != nullptr);
+        case 2: return newerYesNo(rt.ds->lists.get(id) != nullptr);
+        case 3: return newerYesNo(rt.ds->stacks.get(id) != nullptr);
+        case 4: return newerYesNo(rt.ds->queues.get(id) != nullptr);
+        case 5: return newerYesNo(rt.ds->grids.get(id) != nullptr);
+        case 6: return newerYesNo(rt.ds->priorities.get(id) != nullptr);
     }
-    return yesNo(false);
+    return newerYesNo(false);
 }
 static Value* gridCell(Runner& rt, int g, int x, int y) {
     DsGrid* grid = rt.ds->grids.get(g);
@@ -1338,10 +1368,10 @@ GMFN(mp_grid_path) {
 
 GMFN(file_copy) {
     std::ifstream in(rt.files->readPath(S(0)), std::ios::binary);
-    if (!in) return Value();
+    if (!in) return Value(gTypedRefs ? -1.0 : 0.0);
     std::ofstream out(rt.files->writePath(S(1)), std::ios::binary);
     out << in.rdbuf();
-    return Value();
+    return Value(0.0);
 }
 GMFN(string_trim) {  // (string, [substrings])
     static const BuiltinFn start = rt.vm.findBuiltin("string_trim_start"), end = rt.vm.findBuiltin("string_trim_end");

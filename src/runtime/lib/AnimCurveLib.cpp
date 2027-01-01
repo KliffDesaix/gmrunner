@@ -51,6 +51,7 @@ Value makeChannel(Runner& rt, const std::string& name, int type, int iterations,
 }
 Value makeCurve(Runner& rt, const std::string& name, int graphType, std::vector<Value> channels) {
     Value c = rt.vm.newStruct(nullptr);
+    c.obj()->kind = "";
     setField(rt, c, "name", Value(name));
     setField(rt, c, "graphType", Value(static_cast<double>(graphType)));
     setField(rt, c, "channels", newArray(std::move(channels)));

@@ -103,7 +103,11 @@ double num(const Value& s, int32_t id, double def = 0) {
     Value v = get(s, id);
     return v.isNumeric() ? v.num() : def;
 }
-Value newStruct() { return gRt->vm.newStruct(nullptr); }
+Value newStruct() {
+    Value s = gRt->vm.newStruct(nullptr);
+    s.obj()->kind = "";
+    return s;
+}
 Value newArray(std::vector<Value> items) {
     Value arr = Value::newArray();
     GMArray* a = arr.writableArray();
@@ -1469,7 +1473,7 @@ GMFN(sequence_instance_exists) {
             if (si.gml.obj() == o) return Value::boolean(true);
         return Value::boolean(false);
     }
-    return boolV(elementInst(rt, ARG(0), &el) != nullptr);
+    return yesNo(elementInst(rt, ARG(0), &el) != nullptr);
 }
 GMFN(sequence_get_objects) {  // the objects the sequence's instance tracks use
     const RtSeq* s = SQ.seq(SQ.idOf(ARG(0)));

@@ -1,7 +1,9 @@
 #include "Value.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include "runtime/Instance.h"
 
@@ -104,8 +106,15 @@ int64_t Value::toInt64() const {
         }
         case VT::Int32: case VT::Int64: case VT::Bool: return u_.i;
         case VT::Ref: return static_cast<int32_t>(u_.i);
+        case VT::Method: return static_cast<int64_t>(functionNumber());
         default: return 0;
     }
+}
+
+// GMS 2.3+: 100000 and up are the game's own functions, below are GameMaker's (by a number of our own).
+double Value::functionNumber() const {
+    if (!gRealBools || !isFunctionRef()) return 0;
+    return u_.m->script >= 0 ? 100000.0 + u_.m->script : std::max(u_.m->builtin, 0);
 }
 
 const std::string& Value::str() const { return t_ == VT::String ? u_.s->s : kEmpty; }
@@ -130,7 +139,11 @@ std::string_view (*gVarNameForString)(int32_t id) = nullptr;
 bool (*gStructToString)(GMObject* o, std::string& out) = nullptr;
 std::string_view (*gRefName)(RefKind kind, int32_t id) = nullptr;
 std::string_view (*gFunctionName)(const GMMethod& m) = nullptr;
+std::string_view (*gCodeName)(const GMMethod& m) = nullptr;
+void (*gSelfVars)(int32_t id, const std::function<void(int32_t, const Value&)>& f) = nullptr;
 bool gRealBools = false;
+bool gMoreBools = false;
+bool gInstanceRefs = false;
 bool gTypedRefs = false;
 const char* const kRefKindNames[] = {
     "object", "sprite", "sound", "room", "path", "script", "font", "timeline", "shader", "sequence", "animcurve",
@@ -140,6 +153,7 @@ const char* const kRefKindNames[] = {
 };
 
 static std::string refString(RefKind kind, int32_t id) {
+    if (!gTypedRefs) return "ref " + std::to_string(id);
     std::string_view name = gRefName ? gRefName(kind, id) : std::string_view();
     return std::string("ref ") + kRefKindNames[static_cast<size_t>(kind)] + " " +
            (name.empty() ? std::to_string(id) : std::string(name));
@@ -160,21 +174,30 @@ static std::string containerString(const Value& v, int depth) {
     }
     GMObject* o = v.obj();
     std::string out;
-    if (gStructToString && gStructToString(o, out)) return out;
+    if (o && gStructToString && gStructToString(o, out)) return out;
     out = "{ ";
     bool first = true;
-    o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) {
+    auto field = [&](int32_t id, const Value& x) {
         if (!first) out += ", ";
         first = false;
         out += gVarNameForString ? std::string(gVarNameForString(id)) : std::to_string(id);
         out += " : " + nestedString(x, depth + 1);
-    });
+    };
+    if (o) {
+        o->inst->vars.forEachInOrder(field);
+    } else if (gSelfVars) {  // self: an instance, which its own variables can lead back to
+        static std::vector<int32_t> inside;
+        if (std::find(inside.begin(), inside.end(), v.toInt()) != inside.end()) return "...";
+        inside.push_back(v.toInt());
+        gSelfVars(v.toInt(), field);
+        inside.pop_back();
+    }
     return out + " }";
 }
 
 static std::string nestedString(const Value& v, int depth) {
     if (v.isString()) return "\"" + v.str() + "\"";
-    if (v.isArray() || v.isObject()) return containerString(v, depth);
+    if (v.isArray() || v.isObject() || v.isSelf()) return containerString(v, depth);
     return v.toString();
 }
 
@@ -183,14 +206,15 @@ std::string Value::toString() const {
         case VT::Real: return formatReal(u_.r);
         case VT::String: return u_.s->s;
         case VT::Int32: case VT::Int64: case VT::Bool: return std::to_string(u_.i);
-        case VT::Ref: return refString(refKind(), toInt());
+        case VT::Ref: return isSelf() ? containerString(*this, 0) : refString(refKind(), toInt());
         case VT::Undefined: return "undefined";
         case VT::Array: case VT::Object: return containerString(*this, 0);
         case VT::Method:
-            if (gTypedRefs && !u_.m->isMethod && gFunctionName) {
-                std::string_view name = gFunctionName(*u_.m);
-                if (!name.empty()) return "ref script " + std::string(name);
+            if (!u_.m->isMethod) {
+                if (!u_.m->isNumber()) return "ref script " + std::string(gFunctionName ? gFunctionName(*u_.m) : "");
+                return formatReal(functionNumber());
             }
+            if (std::string_view name = gCodeName ? gCodeName(*u_.m) : ""; !name.empty()) return "function " + std::string(name);
             return "function";
         case VT::Ptr: {
             if (!u_.p) return "null";

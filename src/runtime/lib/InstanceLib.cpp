@@ -13,7 +13,8 @@ namespace gm {
 
 static constexpr double kNoone = -4;
 
-static Value idOf(Instance* i) { return i ? refV(RefKind::Instance, i->id) : Value(kNoone); }
+static Value noone() { return refV(RefKind::Instance, static_cast<int32_t>(kNoone)); }
+static Value idOf(Instance* i) { return i ? refV(RefKind::Instance, i->id) : noone(); }
 
 // Iterates instances matching a GML object/instance argument (object index, instance id or all).
 template <typename F> static void eachTarget(Runner& rt, Instance* self, Instance* other, int target, F&& f) {
@@ -60,7 +61,7 @@ GMFN(instance_find) {
     int t = I(0), n = I(1);
     std::vector<Instance*> list;
     rt.collectTargets(t == INST_ALL ? INST_ALL : t, self, other, list);
-    if (n < 0 || static_cast<size_t>(n) >= list.size()) return Value(kNoone);
+    if (n < 0 || static_cast<size_t>(n) >= list.size()) return noone();
     return idOf(list[n]);
 }
 static Value nearestFurthest(Runner& rt, Instance* self, Instance* other, double x, double y, int obj, bool nearest) {
@@ -118,7 +119,7 @@ GMFN(instance_copy) {
     inst->createOrder = order;
     inst->withOrder = withOrder;
     inst->methodToken.reset();
-    inst->vars.forEach([](int32_t, Value& v) {  // arrays are copied, not shared
+    if (gTypedRefs) inst->vars.forEach([](int32_t, Value& v) {  // arrays are copied, not shared as before
         if (GMArray* a = v.arr()) {
             auto* copy = new GMArray(*a);
             copy->rc = 0;
@@ -166,7 +167,7 @@ static bool eachHit(Runner& rt, Instance* self, Instance* other, const Value& ta
 template <typename HitInstance, typename HitTiles>
 static Value firstHit(Runner& rt, Instance* self, Instance* other, const Value& target, HitInstance hitInstance,
                       HitTiles hitTiles) {
-    Value found(kNoone);
+    Value found = noone();
     auto hit = [&](const Value& v, double, double) {
         found = v;
         return false;
@@ -195,7 +196,7 @@ static Value listHits(Runner& rt, Instance* self, Instance* other, const Value& 
 }
 // What self meets when placed at (x, y).
 static Value placeTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
-    if (!self) return Value(kNoone);
+    if (!self) return noone();
     return firstHit(rt, self, other, target,
                     [&](Instance* i) { return i != self && Runner::sameSpace(self, i) && rt.instancesCollide(self, x, y, i); },
                     [&](int32_t map) { return rt.tilemapPlace(self, x, y, map); });
@@ -294,10 +295,12 @@ static Value positionTarget(Runner& rt, Instance* self, Instance* other, double 
     return firstHit(rt, self, other, target, [&](Instance* i) { return Runner::sameSpace(self, i) && rt.pointInInstance(i, x, y, true); },
                     [&](int32_t map) { return rt.tilemapPoint(map, x, y, true); });
 }
-GMFN(position_meeting) { return boolV(positionTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
+GMFN(position_meeting) {
+    bool met = positionTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone;
+    return gInstanceRefs && !gTypedRefs ? Value::boolean(met) : boolV(met);
+}
 GMFN(instance_position) {
-    Value found = positionTarget(rt, self, other, D(0), D(1), ARG(2));
-    return found.num() == kNoone ? refV(RefKind::Instance, kNoone) : found;
+    return positionTarget(rt, self, other, D(0), D(1), ARG(2));
 }
 GMFN(position_empty) {
     bool empty = true;
@@ -622,23 +625,23 @@ GMFN(event_inherited) {
 static const GameObject* obj(Runner& rt, int o) {
     return o >= 0 && static_cast<size_t>(o) < rt.dw.objects.size() ? &rt.dw.objects[o] : nullptr;
 }
-GMFN(object_exists) { return boolV(obj(rt, I(0)) != nullptr); }
+GMFN(object_exists) { return newerYesNo(obj(rt, I(0)) != nullptr); }
 GMFN(object_get_name) { auto* o = obj(rt, I(0)); return Value(o ? std::string(o->name) : "<undefined>"); }
 GMFN(object_get_parent) {
     auto* o = obj(rt, I(0));
-    return Value(o ? static_cast<double>(o->parent < 0 ? -100 : o->parent) : -1.0);
+    return refV(RefKind::Object, !o ? -1 : o->parent < 0 ? -100 : o->parent);
 }
 GMFN(object_is_ancestor) {
     auto* o = obj(rt, I(0));
     if (!o || o->parent < 0) return boolV(false);
     return boolV(rt.objectIs(o->parent, I(1)));
 }
-GMFN(object_get_sprite) { auto* o = obj(rt, I(0)); return Value(o ? static_cast<double>(o->sprite) : -1.0); }
+GMFN(object_get_sprite) { auto* o = obj(rt, I(0)); return refV(RefKind::Sprite, o ? o->sprite : -1); }
 GMFN(object_get_depth) { auto* o = obj(rt, I(0)); return Value(o ? static_cast<double>(o->depth) : 0.0); }
 GMFN(object_get_visible) { auto* o = obj(rt, I(0)); return boolV(o && o->visible); }
 GMFN(object_get_solid) { auto* o = obj(rt, I(0)); return boolV(o && o->solid); }
 GMFN(object_get_persistent) { auto* o = obj(rt, I(0)); return boolV(o && o->persistent); }
-GMFN(object_get_mask) { auto* o = obj(rt, I(0)); return Value(o ? static_cast<double>(o->mask) : -1.0); }
+GMFN(object_get_mask) { auto* o = obj(rt, I(0)); return refV(RefKind::Sprite, o ? o->mask : -1); }
 
 // object_set_*: change the object's defaults for instances created afterwards.
 static GameObject* objMut(Runner& rt, int o) {
@@ -653,8 +656,8 @@ GMFN(object_get_physics) { auto* o = obj(rt, I(0)); return boolV(o && o->physics
 GMFN(instance_id_get) {  // the n-th active instance (instance_id[n])
     int64_t n = 0, index = I(0);
     for (Instance* i : rt.instances)
-        if (i->active && n++ == index) return idOf(i);
-    return refV(RefKind::Instance, INST_NOONE);
+        if (i->active && n++ == index) return gTypedRefs ? idOf(i) : Value(static_cast<double>(i->id));  // a number in 2022
+    return noone();
 }
 // @@GetInstance@@(object or instance): what obj.member resolves against when calling a method
 // on an object (its first instance) or an instance id.

@@ -31,8 +31,14 @@ void VM::init() {
     gStructToString = [](GMObject* o, std::string& out) { return gStringVM->structToString(o, out); };
     gRefName = [](RefKind kind, int32_t id) { return gStringVM->refName(kind, id); };
     gFunctionName = [](const GMMethod& m) { return gStringVM->functionName(m); };
+    gCodeName = [](const GMMethod& m) {
+        return m.code >= 0 ? std::string_view(gStringVM->rt_.dw.code[m.code].name) : std::string_view();
+    };
+    gSelfVars = [](int32_t id, const std::function<void(int32_t, const Value&)>& f) { gStringVM->selfVars(id, f); };
     gRealBools = dw.gen.gms23;
     gTypedRefs = dw.hasChunk("UILR");
+    gInstanceRefs = gTypedRefs || dw.hasChunk("FEAT");
+    gMoreBools = gTypedRefs || dw.hasChunk("PSEM");
     stack_.reset(new Value[kStackSize]);
     sizes_.reset(new uint8_t[kStackSize]);
     localPool_.reset(new Value[kLocalPoolSize]);
@@ -154,7 +160,9 @@ Value VM::functionNamed(const std::string& name) {
     // The function before the script asset it is in, which can have the same name.
     for (auto& n : {kFunctionPrefix + name, name})
         if (auto it = scriptIndexByName_.find(n); it != scriptIndexByName_.end()) return scriptValue(it->second);
-    return builtinFunctionValue(name);
+    Value f = builtinFunctionValue(name);
+    if (f.isMethod()) f.method()->named = true;
+    return f;
 }
 
 // An asset in code (pushref): the type numbers of asset_get_type in GameMaker 2024+.
@@ -162,6 +170,7 @@ Value VM::assetRef(int assetType, int32_t index) {
     static constexpr RefKind kinds[] = {RefKind::Object, RefKind::Sprite, RefKind::Sound, RefKind::Room, RefKind::Path,
                                         RefKind::Script, RefKind::Font, RefKind::Timeline, RefKind::Shader,
                                         RefKind::Sequence, RefKind::AnimCurve, RefKind::ParticleSystem};
+    if (gTypedRefs && assetType == 5 && gStringVM) return gStringVM->scriptValue(index);
     if (gTypedRefs && assetType == 13) return Value::ref(RefKind::Tileset, index);
     if (gTypedRefs && assetType >= 0 && assetType < static_cast<int>(std::size(kinds))) return Value::ref(kinds[assetType], index);
     return Value(static_cast<double>(index));
@@ -177,9 +186,21 @@ bool VM::truth(const Value& v) {
     return rt_.dw.gen.gms2 && d > 0.5;
 }
 
+void VM::selfVars(int32_t id, const std::function<void(int32_t, const Value&)>& f) {
+    if (id == INST_GLOBAL) {
+        for (size_t i = 0; i < globals_.size(); i++)
+            if (!globals_[i].isUndefined()) f(static_cast<int32_t>(i), globals_[i]);
+    } else if (Instance* inst = rt_.findForAccess(id)) {
+        inst->vars.forEachInOrder(f);
+    }
+}
+
+bool VM::catching() const {
+    return std::any_of(frames_.begin(), frames_.end(), [](const Frame* f) { return !f->tries.empty(); });
+}
+
 void VM::error(const std::string& msg) {
-    for (const Frame* f : frames_)
-        if (!f->tries.empty()) throw GMLError(msg);
+    if (catching()) throw GMLError(msg);
     warnOnce("error:" + msg, msg + " in " + currentCodeName());
 }
 
@@ -205,6 +226,7 @@ std::string VM::callStack() const {
 }
 
 int32_t VM::scriptCode(int32_t scriptIndex) const {
+    if (rt_.dw.gen.gms23 && scriptIndex >= 100000) scriptIndex -= 100000;  // a function's number
     if (scriptIndex < 0 || static_cast<size_t>(scriptIndex) >= rt_.dw.scripts.size()) return -1;
     return rt_.dw.scripts[scriptIndex].code;
 }
@@ -381,7 +403,26 @@ void VM::compile(int32_t code, CompiledCode& out) {
 
 static bool bothStrings(const Value& a, const Value& b) { return a.isString() && b.isString(); }
 
+// What isn't a number can't be calculated with: GameMaker stops with an error. Outside of a try
+// block the game goes on here, with the number behind it (an id's, or 0).
+static void checkOperand(Op op, const Value& v, int which) {
+    if (v.type() == VT::Real || v.isString() || !gRealBools || (v.isNumeric() && !v.isRef()) || v.type() == VT::Ptr) return;
+    if (v.isMethod() && v.method()->isNumber()) return;
+    if (op == Op::Mul && v.isRef()) return gStringVM->error("Variable is malformed");
+    const char* what = v.isUndefined() ? "undefined value" : v.isArray() ? "illegal array use" : "Malformed variable";
+    static const std::unordered_map<Op, const char*> names = {
+        {Op::Add, "DoAdd"}, {Op::Sub, "DoSub"}, {Op::Mul, "DoMul"}, {Op::Div, "DoDiv"}, {Op::Rem, "DoRem"}, {Op::Mod, "DoMod"},
+        {Op::And, "DoAnd"}, {Op::Or, "DoOr"}, {Op::Xor, "DoXor"}, {Op::Shl, "DoShl"}, {Op::Shr, "DoShr"}, {Op::Neg, "DoNeg"}};
+    auto name = names.find(op);
+    if (gStringVM && name != names.end())
+        gStringVM->error(std::string(name->second) + " :" + std::to_string(which) + ": " + what);
+}
+
 static Value arith(Op op, const Value& a, const Value& b) {
+    if (a.type() != VT::Real || b.type() != VT::Real) {
+        checkOperand(op, b, 1);
+        checkOperand(op, a, 2);
+    }
     if (op == Op::Add && bothStrings(a, b)) return Value(a.str() + b.str());
     if (a.isString() || b.isString()) {
         // GameMaker stops with an error for "a" + 1 too.
@@ -454,6 +495,10 @@ static bool numericString(const std::string& s, double& out) {
 
 static bool compare(const Value& a, const Value& b, CmpKind k, bool gms2) {
     int c;  // -1, 0, 1
+    if (a.isSelf() || b.isSelf()) {  // the instance, which is not the same as its id
+        bool eq = a.isSelf() && b.isSelf() && a.toInt() == b.toInt();
+        return k == CmpKind::EQ ? eq : (k == CmpKind::NE ? !eq : false);
+    }
     if (bothStrings(a, b)) {
         int r = a.str().compare(b.str());
         c = r < 0 ? -1 : (r > 0 ? 1 : 0);
@@ -468,12 +513,11 @@ static bool compare(const Value& a, const Value& b, CmpKind k, bool gms2) {
             return k == CmpKind::NE;
         }
         c = std::fabs(x - y) <= gCompareEpsilon ? 0 : (x < y ? -1 : 1);
-    } else if (a.isArray() || b.isArray() || a.isObject() || b.isObject() || a.isMethod() || b.isMethod()) {
-        bool eq = a.type() == b.type() &&
-                  (a.isArray() ? a.arr() == b.arr()
-                               : a.isObject() ? a.obj() == b.obj()
-                                              : a.method() && b.method() && a.method()->code == b.method()->code &&
-                                                    a.method()->builtin == b.method()->builtin);
+    } else if (a.isArray() || b.isArray() || a.isObject() || b.isObject() || (a.isMethod() && !(a.isFunctionRef() && b.isNumeric())) ||
+               (b.isMethod() && !(b.isFunctionRef() && a.isNumeric()))) {
+        bool eq = a.type() == b.type() && (a.isArray()    ? a.arr() == b.arr()
+                                           : a.isObject() ? a.obj() == b.obj()
+                                                          : sameFunction(*a.method(), *b.method()));
         return k == CmpKind::EQ ? eq : (k == CmpKind::NE ? !eq : false);
     } else if (a.isUndefined() || b.isUndefined()) {
         bool eq = a.isUndefined() && b.isUndefined();
@@ -878,7 +922,7 @@ Value VM::bindMethod(const Value& selfArg, const Value& fn, Instance* caller) {
         m->builtin = src->builtin;
         m->script = src->script;
     } else if (fn.isNumeric()) {
-        m->script = fn.toInt();
+        m->script = rt_.dw.gen.gms23 && fn.toInt() >= 100000 ? fn.toInt() - 100000 : fn.toInt();
         m->code = scriptCode(m->script);
     }
     // Functions declared at the top of a script are bound to global; calling them keeps the
@@ -896,8 +940,14 @@ Value VM::callValue(const Value& fn, Instance* self, Instance* other, int argc, 
     GMMethod* m = fn.method();
     if (!m) {
         if (fn.isNumeric()) {
-            int32_t code = scriptCode(fn.toInt());
+            // Since 2.3 the numbers below are GameMaker's own functions, which it calls without a word.
+            bool known = !rt_.dw.gen.gms23 || fn.toInt() >= 100000;
+            int32_t code = known ? scriptCode(fn.toInt()) : -1;
             if (code >= 0) return call(code, self, other, argc, args);
+            if (!known) {
+                warnOnce("callnumber", "calling " + fn.repr() + ", which is no function of the game");
+                return Value(0.0);
+            }
         }
         throw GMLError("calling a value that is not a function: " + fn.repr());
     }
@@ -937,6 +987,8 @@ Value VM::exceptionValue(const std::exception& e, int32_t code, Instance* self) 
     memberSet(s, varIdForName("message"), Value(message));
     memberSet(s, varIdForName("longMessage"), Value("ERROR in action number 1\n" + message));
     memberSet(s, varIdForName("script"), Value(script));
+    memberSet(s, varIdForName("line"), Value(-1.0));  // unknown
+    exception.obj()->kind = gTypedRefs ? "[[YYGMLException]]" : "YYGMLException";
     Value trace = Value::newArray();
     trace.writableArray()->rows.assign(1, {Value(script)});
     memberSet(s, varIdForName("stacktrace"), trace);
@@ -1231,7 +1283,7 @@ Value VM::execute(Frame& f) {
                 if (sp_ >= base + 2) {
                     Value& a = stk[sp_ - 2];
                     const Value& b = stk[sp_ - 1];
-                    if (a.isNumeric() && b.isNumeric()) {
+                    if (a.isNumeric() && b.isNumeric() && !a.isSelf() && !b.isSelf()) {
                         double x = a.num(), y = b.num();
                         int cmp = std::fabs(x - y) <= gCompareEpsilon ? 0 : (x < y ? -1 : 1);
                         bool r;
@@ -1257,6 +1309,7 @@ Value VM::execute(Frame& f) {
             }
             case Op::Neg: {
                 Value a = pop();
+                checkOperand(Op::Neg, a, 1);
                 if (a.type() == VT::Int64) push(Value::i64(-a.rawInt()), typeSize(c.t1));
                 else push(Value(-a.num()), typeSize(c.t1));
                 break;
@@ -1412,8 +1465,7 @@ Value VM::execute(Frame& f) {
                         }
                         int32_t type = static_cast<int32_t>((static_cast<uint32_t>(c.imm.i) >> 24) & 0xFF);
                         int32_t index = static_cast<int32_t>(c.imm.i & 0xFFFFFF);
-                        if (type == 5) push(scriptValue(index), 16);  // script
-                        else push(assetRef(type, index), 16);
+                        push(type == 5 ? scriptValue(index) : assetRef(type, index), 16);
                         break;
                     }
                     case -10:  // chknullish: is the top of the stack undefined?

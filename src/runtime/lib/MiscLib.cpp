@@ -1113,7 +1113,7 @@ GMFN(surface_create_ext) {  // (name, w, h): an HTML5 canvas-backed surface else
 }
 // Extension options (2022.2+) aren't loaded from the data: no option has a value.
 GMFN(is_handle) { return yesNo(ARG(0).isRef() || (gTypedRefs && ARG(0).isMethod() && !ARG(0).method()->isMethod)); }
-GMFN(audio_system_is_initialised) { return boolV(true); }
+GMFN(audio_system_is_initialised) { return yesNo(true); }
 static bool gMouseLocked = false;
 GMFN(window_mouse_set_locked) { gMouseLocked = B(0); return Value(); }
 GMFN(window_mouse_get_locked) { return boolV(gMouseLocked); }
@@ -1175,7 +1175,10 @@ static Value weakAlive(Runner& rt, const Value& v) {
 GMFN(weak_ref_alive) { return weakAlive(rt, ARG(0)); }
 GMFN(weak_ref_any_alive) {  // (array, [offset], [length])
     GMArray* a = ARG(0).arr();
-    if (!a || a->rows.empty()) return yesNo(false);
+    if (!a || a->rows.empty() || a->rows[0].empty()) {
+        rt.vm.error("array passed to weak_ref_any_alive is invalid");
+        return yesNo(false);
+    }
     auto& r = a->rows[0];
     int n = static_cast<int>(r.size());
     int off = argc > 1 ? std::max(0, std::min(I(1), n)) : 0;
@@ -1485,7 +1488,7 @@ GMFN(os_get_region) {
     return Value(region);
 }
 GMFN(os_is_paused) { return boolV(false); }
-GMFN(os_is_network_connected) { return boolV(false); }
+GMFN(os_is_network_connected) { return yesNo(false); }
 GMFN(os_check_permission) { return Value(0.0); }  // as GameMaker on desktops (gmtest sys.permission)
 // ---- garbage collector: values are reference counted, so these only report and remember.
 static struct { bool enabled = true; int64_t targetMicros = 100; } gGc;

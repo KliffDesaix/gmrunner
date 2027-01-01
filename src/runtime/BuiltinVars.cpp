@@ -139,7 +139,7 @@ Value getBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value
         case BV_instance_id: {
             int64_t n = 0;
             for (Instance* i : rt.instances)
-                if (i->active && n++ == index) return refV(RefKind::Instance, i->id);
+                if (i->active && n++ == index) return gTypedRefs ? refV(RefKind::Instance, i->id) : Value(static_cast<double>(i->id));
             return refV(RefKind::Instance, INST_NOONE);
         }
         case BV_mouse_x: case BV_mouse_y: {

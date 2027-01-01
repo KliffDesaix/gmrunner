@@ -155,6 +155,7 @@ inline int refAssetType(RefKind kind) {
     }
 }
 inline Value yesNo(bool b) { return gRealBools ? Value::boolean(b) : boolV(b); }
+inline Value newerYesNo(bool b) { return gMoreBools ? Value::boolean(b) : boolV(b); }  // see gMoreBools
 
 // GameMaker's order of two values (< 0, 0, > 0), for sorting and searching. Numbers in strings
 // count as numbers ("5" is 5); any other string is "less" than a number, and a number less than it.

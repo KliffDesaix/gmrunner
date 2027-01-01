@@ -43,15 +43,17 @@ GMFN(int64) {
     if (!ARG(0).isString()) return Value::i64(ARG(0).toInt64());
     return Value::i64(std::strtoll(ARG(0).str().c_str(), nullptr, 0));
 }
-GMFN(is_string) { return yesNo(ARG(0).isString()); }
+GMFN(is_string) { return newerYesNo(ARG(0).isString()); }
 // (Whole number literals are plain numbers in variables; int32s come from buffer_read.)
-GMFN(is_real) { return yesNo(ARG(0).isReal()); }
-GMFN(is_array) { return yesNo(ARG(0).isArray()); }
-GMFN(is_undefined) { return yesNo(ARG(0).isUndefined()); }
-GMFN(is_bool) { return yesNo(ARG(0).type() == VT::Bool); }
-GMFN(is_int32) { return yesNo(ARG(0).type() == VT::Int32); }
-GMFN(is_int64) { return yesNo(ARG(0).type() == VT::Int64); }
-GMFN(is_ptr) { return yesNo(ARG(0).type() == VT::Ptr); }
+GMFN(is_real) {
+    return newerYesNo(ARG(0).isReal() || (gRealBools && ARG(0).isMethod() && ARG(0).method()->isNumber()));
+}
+GMFN(is_array) { return newerYesNo(ARG(0).isArray()); }
+GMFN(is_undefined) { return newerYesNo(ARG(0).isUndefined()); }
+GMFN(is_bool) { return newerYesNo(ARG(0).type() == VT::Bool); }
+GMFN(is_int32) { return newerYesNo(ARG(0).type() == VT::Int32); }
+GMFN(is_int64) { return newerYesNo(ARG(0).type() == VT::Int64); }
+GMFN(is_ptr) { return newerYesNo(ARG(0).type() == VT::Ptr); }
 
 // ---- strings (indices are 1-based code points)
 static std::u32string u32(const Value& v) { return utf8Decode(v.toString()); }
@@ -249,16 +251,18 @@ static void wantNumbers(Runner& rt, Value* args, int argc) {
 GMFN(min) {
     if (argc == 0) return Value(0.0);
     wantNumbers(rt, args, argc);
-    double m = D(0);
-    for (int i = 1; i < argc; i++) m = std::min(m, D(i));
-    return Value(m);
+    int m = 0;
+    for (int i = 1; i < argc; i++)
+        if (D(i) < D(m)) m = i;
+    return ARG(m).isRef() ? ARG(m) : Value(D(m));  // an id stays one
 }
 GMFN(max) {
     if (argc == 0) return Value(0.0);
     wantNumbers(rt, args, argc);
-    double m = D(0);
-    for (int i = 1; i < argc; i++) m = std::max(m, D(i));
-    return Value(m);
+    int m = 0;
+    for (int i = 1; i < argc; i++)
+        if (D(i) > D(m)) m = i;
+    return ARG(m).isRef() ? ARG(m) : Value(D(m));
 }
 GMFN(mean) {
     if (argc == 0) return Value(0.0);
@@ -423,6 +427,7 @@ GMFN(show_message) {
     return Value();
 }
 GMFN(show_error) {
+    if (rt.vm.catching()) throw GMLError(ARG(0).toString());
     rt.log("[show_error] %s", ARG(0).toString().c_str());
     if (B(1)) rt.gameEnded = true;
     return Value();
@@ -431,13 +436,19 @@ GMFN(get_timer) { return Value(std::floor(rt.currentTimeMs() * 1000.0)); }
 // A script argument: its asset index or, in GMS 2.3+, the function itself.
 static int scriptArg(const Value& v) {
     if (GMMethod* m = v.method()) return m->script;
-    return v.toInt();
+    return gRealBools && v.toInt() >= 100000 ? v.toInt() - 100000 : v.toInt();
 }
 GMFN(script_exists) {
+    if (GMMethod* m = ARG(0).method()) return boolV(m->isMethod ? !gTypedRefs : m->script >= 0 || m->builtin >= 0);
     int s = scriptArg(ARG(0));
     return boolV(s >= 0 && static_cast<size_t>(s) < rt.dw.scripts.size());
 }
 GMFN(script_get_name) {
+    if (GMMethod* m = ARG(0).method()) {
+        std::string_view name = m->isMethod ? gCodeName(*m) : rt.vm.functionName(*m);  // a method's has the prefix
+        if (!name.empty()) return Value(name);
+        if (m->isMethod) return Value();
+    }
     int s = scriptArg(ARG(0));
     if (s < 0 || static_cast<size_t>(s) >= rt.dw.scripts.size()) return Value("<undefined>");
     std::string name(rt.dw.scripts[s].name);
@@ -465,6 +476,7 @@ static Instance* instArg(Runner& rt, Instance* self, Instance* other, const Valu
     int t = v.toInt();
     if (t == INST_SELF) return self;
     if (t == INST_OTHER) return other;
+    if (t == INST_GLOBAL) return &rt.globalSelf;
     if (t >= 100000) return rt.findById(t);
     return rt.firstOf(t);
 }

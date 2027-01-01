@@ -267,7 +267,7 @@ struct JsonBuilder {
                     uint8_t m = 0;
                     Value v = parse(r, &m);
                     DsMap* map = rt.ds->maps.get(id);
-                    ValueKey k{true, 0, key};
+                    ValueKey k = ValueKey::of(Value(key));
                     if (!map->values.count(k)) map->order.push_back(k);
                     map->values[k] = v;
                     if (m) map->marks[k] = m;
@@ -437,12 +437,6 @@ struct JsonWriter {
             out.append(static_cast<size_t>(depth) * 2, ' ');
         }
     }
-    // A function by name, or by its number in 2022. Methods and, in other versions, all functions are
-    // left out.
-    bool isFunctionRef(const Value& v) const {
-        if (!v.isMethod() || v.method()->isMethod) return false;
-        return rules == Json::V2024 || (rules == Json::V2022 && v.method()->script >= 0);
-    }
     void ref(std::string& out, RefKind kind, int32_t id, std::string_view name) {
         std::string s = "@ref " + std::string(kRefKindNames[static_cast<size_t>(kind)]) + "(";
         if (!name.empty()) s += name;
@@ -454,9 +448,11 @@ struct JsonWriter {
         else if (v.type() == VT::Bool) out += v.truthy() ? "true" : "false";
         else if (v.isUndefined() || v.type() == VT::Ptr) out += "null";
         else if (v.type() == VT::Int64 || v.type() == VT::Int32) integer(out, v.toInt64());
+        else if (v.isSelf()) self(out, v.toInt());
+        else if (v.isRef() && !gTypedRefs) integer(out, v.toInt());
         else if (v.isRef()) ref(out, v.refKind(), v.toInt(), rt.vm.refName(v.refKind(), v.toInt()));
-        else if (isFunctionRef(v) && rules == Json::V2022) number(out, 100000.0 + v.method()->script);
-        else if (isFunctionRef(v)) ref(out, RefKind::Script, -1, rt.vm.functionName(*v.method()));
+        else if (v.isFunctionRef() && !gTypedRefs) number(out, v.num());
+        else if (v.isFunctionRef()) ref(out, RefKind::Script, -1, rt.vm.functionName(*v.method()));
         else if (v.isMethod() && rules != Json::Other) out += spaced ? "{ }" : "{}";  // a struct without fields
         else if (v.isNumeric()) number(out, v.num());
         else if (GMArray* a = v.arr()) {
@@ -471,16 +467,29 @@ struct JsonWriter {
         } else if (GMObject* o = v.obj()) {
             bool first = true;
             open(out, '{');
-            o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) {
-                if (x.isMethod() && !isFunctionRef(x)) return;
-                next(out, first);
-                key(out, std::string(rt.vm.varName(id)));
-                value(out, x);
-            });
+            o->inst->vars.forEachInOrder([&](int32_t id, const Value& x) { field(out, id, x, first); });
             close(out, '}', first);
         } else {
             out += "null";
         }
+    }
+    void field(std::string& out, int32_t id, const Value& x, bool& first) {
+        if (x.isMethod() && !x.isFunctionRef()) return;
+        next(out, first);
+        key(out, std::string(rt.vm.varName(id)));
+        value(out, x);
+    }
+    // An instance, by its own variables; one that is inside of itself is left empty there.
+    std::vector<int32_t> inside = {};
+    void self(std::string& out, int32_t instance) {
+        bool first = true;
+        open(out, '{');
+        if (std::find(inside.begin(), inside.end(), instance) == inside.end()) {
+            inside.push_back(instance);
+            rt.vm.selfVars(instance, [&](int32_t id, const Value& x) { field(out, id, x, first); });
+            inside.pop_back();
+        }
+        close(out, '}', first);
     }
     // json_encode: ds_map with marked nested lists/maps.
     void dsValue(std::string& out, const Value& v, uint8_t mark) {
@@ -500,7 +509,7 @@ struct JsonWriter {
             auto it = m->values.find(k);
             if (it == m->values.end()) continue;
             next(out, first);
-            key(out, k.isString ? k.str : formatReal(k.num));
+            key(out, k.v.toString());
             auto mk = m->marks.find(k);
             dsValue(out, it->second, mk == m->marks.end() ? DS_MARK_NONE : mk->second);
         }
@@ -580,7 +589,7 @@ GMFN(json_decode) {
     // A top-level array or value is wrapped in a map under "default", as GameMaker does.
     int id = rt.ds->maps.create();
     DsMap* m = rt.ds->maps.get(id);
-    ValueKey k{true, 0, "default"};
+    ValueKey k = ValueKey::of(Value("default"));
     m->order.push_back(k);
     m->values[k] = v;
     if (mark) m->marks[k] = mark;

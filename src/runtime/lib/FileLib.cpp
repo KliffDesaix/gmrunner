@@ -88,7 +88,7 @@ GMFN(md5_string_unicode) { return stringHash(S(0), true, false); }
 GMFN(sha1_string_utf8) { return stringHash(S(0), false, true); }
 GMFN(sha1_string_unicode) { return stringHash(S(0), true, true); }
 GMFN(file_exists) { return boolV(isFile(rt.files->readPath(S(0)))); }
-GMFN(file_delete) { return yesNo(std::remove(rt.files->writePath(S(0)).c_str()) == 0); }
+GMFN(file_delete) { return newerYesNo(std::remove(rt.files->writePath(S(0)).c_str()) == 0); }
 GMFN(directory_exists) {
     std::string rel = rt.files->relative(S(0));
     return boolV(isDir(rt.saveDir + "/" + rel) || isDir(rt.gameDir + "/" + rel));
@@ -164,7 +164,7 @@ GMFN(zip_unzip_async) {  // done at once; reports as an Async - Save/Load event
 
 GMFN(directory_create) {
     makeDirs(rt.saveDir + "/" + rt.files->relative(S(0)));
-    return Value();
+    return newerYesNo(true);
 }
 
 // ---- text files
@@ -283,9 +283,9 @@ GMFN(file_bin_write_byte) {
 }
 GMFN(file_rename) {  // (old, new) inside the save area
     std::string from = rt.files->writePath(S(0)), to = rt.files->writePath(S(1));
-    if (!isFile(from) || isFile(to)) return boolV(false);
+    if (!isFile(from) || isFile(to)) return newerYesNo(false);
     makeDirs(parentDir(to));
-    return boolV(std::rename(from.c_str(), to.c_str()) == 0);
+    return newerYesNo(std::rename(from.c_str(), to.c_str()) == 0);
 }
 GMFN(file_attributes) { return boolV(isFile(rt.files->readPath(S(0)))); }  // (name, attr): attributes aren't modelled
 static Value openWrite(Runner& rt, const std::string& gmlPath, bool append) {

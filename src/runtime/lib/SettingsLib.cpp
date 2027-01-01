@@ -192,7 +192,7 @@ GMFN(gpu_get_state) {
         {"mipmip", setting("gpu_set_tex_min_mip").value.num()}, {"maxmip", setting("gpu_set_tex_max_mip").value.num()},
         {"maxaniso", setting("gpu_set_tex_max_aniso").value.num()}, {"mipenable", double(G.texMipEnable)}};
     for (auto& [name, value] : others) m->set(Value(name), Value(value));
-    return refV(RefKind::DsMap, id);
+    return Value(static_cast<double>(id));  // a number even where maps are references
 }
 GMFN(gpu_set_state) {
     const DsMap* m = rt.ds->maps.get(I(0));
