@@ -134,6 +134,10 @@ void DataWin::parse() {
 
     if (hasChunk("OPTN")) withChunk("OPTN", [&] { parseOPTN(at("OPTN").offset); });
     gen.exactCollisions = hasChunk("FEAT") && !(options.flags & OPT_COLLISION_COMPAT);
+    gen.solidsStay = hasChunk("UILR");
+    gen.since2022 = hasChunk("FEAT") || hasChunk("UILR");
+    gen.before2024 = gen.since2022 && !hasChunk("UILR");
+    gen.allLetters = windowsBuild_ || gen.before2024;
     gen.wholePixelShapes = gen.exactCollisions && !hasChunk("UILR");  // (see also parseSPRT)
     gen.gm2026 = hasChunk("UILR") && gen.builtAt >= 1779753600;  // 26 May 2026
     // 2023.11 came out on 4 December 2023; from 2023.2 on only the day tells what came before it.

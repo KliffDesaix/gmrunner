@@ -216,6 +216,8 @@ struct BinFile {
     std::string path;
     std::vector<uint8_t> data;
     size_t pos = 0;
+    size_t written = 0;    // up to here
+    bool cut = false;      // what comes after that gets lost (GameMaker 2022, opened to read and write)
     bool write = false, dirty = false;
 };
 static std::vector<std::unique_ptr<BinFile>> gBins;
@@ -232,6 +234,7 @@ GMFN(file_bin_open) {
         if (mode == 2 && !readFile(f->path, data)) readFile(rt.files->readPath(S(0)), data);
         f->dirty = true;  // a write-mode open creates the file even if nothing is written
     }
+    f->cut = mode == 2 && rt.dw.gen.before2024;
     f->data.assign(data.begin(), data.end());
     for (size_t i = 0; i < gBins.size(); i++)
         if (!gBins[i]) {
@@ -246,6 +249,7 @@ GMFN(file_bin_close) {
     if (!f) return Value();
     if (f->write && f->dirty) {
         makeDirs(parentDir(f->path));
+        if (f->cut) f->data.resize(f->written);
         std::ofstream o(f->path, std::ios::binary);
         o.write(reinterpret_cast<const char*>(f->data.data()), static_cast<std::streamsize>(f->data.size()));
     }
@@ -255,7 +259,7 @@ GMFN(file_bin_close) {
 GMFN(file_bin_rewrite) {
     if (BinFile* f = bin(I(0))) {
         f->data.clear();
-        f->pos = 0;
+        f->pos = f->written = 0;
         f->dirty = true;
     }
     return Value();
@@ -263,7 +267,7 @@ GMFN(file_bin_rewrite) {
 GMFN(file_bin_size) { BinFile* f = bin(I(0)); return Value(f ? static_cast<double>(f->data.size()) : -1.0); }
 GMFN(file_bin_position) { BinFile* f = bin(I(0)); return Value(f ? static_cast<double>(f->pos) : -1.0); }
 GMFN(file_bin_seek) {
-    if (BinFile* f = bin(I(0))) f->pos = static_cast<size_t>(std::clamp<double>(D(1), 0, static_cast<double>(f->data.size())));
+    if (BinFile* f = bin(I(0))) f->pos = static_cast<size_t>(std::clamp<double>(D(1), 0, f->write ? 0x7fffffff : static_cast<double>(f->data.size())));
     return Value();
 }
 GMFN(file_bin_read_byte) {
@@ -275,9 +279,9 @@ GMFN(file_bin_write_byte) {
     BinFile* f = bin(I(0));
     if (!f || !f->write) return Value();
     uint8_t b = static_cast<uint8_t>(I(1) & 0xFF);
-    if (f->pos < f->data.size()) f->data[f->pos] = b;
-    else f->data.push_back(b);
-    f->pos++;
+    if (f->pos >= f->data.size()) f->data.resize(f->pos + 1);  // zeros after the end
+    f->data[f->pos++] = b;
+    f->written = std::max(f->written, f->pos);
     f->dirty = true;
     return Value();
 }
@@ -368,7 +372,7 @@ GMFN(file_text_writeln) {
 }
 
 // ---- ini
-static void iniParse(IniFile& ini, const std::string& data) {
+static void iniParseOld(IniFile& ini, const std::string& data) {  // for games made before 2022: forgiving
     std::string section;
     std::istringstream in(data);
     std::string line;
@@ -379,8 +383,7 @@ static void iniParse(IniFile& ini, const std::string& data) {
         if (line[a] == '[') {
             size_t b = line.find(']', a);
             section = line.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
-            if (!ini.sections.count(section)) ini.sectionOrder.push_back(section);
-            ini.sections[section];
+            if (!ini.section(section)) ini.sections.items.emplace_back(section, IniSection());
             continue;
         }
         size_t eq = line.find('=', a);
@@ -391,18 +394,69 @@ static void iniParse(IniFile& ini, const std::string& data) {
         v = vs == std::string::npos ? "" : v.substr(vs);
         while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
         if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
-        if (!ini.sections.count(section)) ini.sectionOrder.push_back(section);
-        ini.sections[section].set(k, v);
+        ini.set(section, k, v);
     }
 }
+// As GameMaker reads them, with its oddities: after a comment (; or #) the next line loses its first character,
+// unless the lines end in "\r\n"; a line without "=" becomes part of the next key; a key without a value is left
+// out; and what comes before the first section doesn't count.
+static void iniParse(IniFile& ini, const std::string& data) {
+    size_t p = 0;
+    const size_t n = data.size();
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    auto lineEnd = [&](size_t i) { return std::min(n, data.find_first_of("\r\n", i)); };
+    auto skip = [&] {
+        while (p < n && (space(data[p]) || data[p] == ';' || data[p] == '#'))
+            p = space(data[p]) ? p + 1 : std::min(n, lineEnd(p) + 2);
+    };
+    auto trimmed = [&](size_t a, size_t b) {
+        while (b > a && space(data[b - 1])) b--;
+        return data.substr(a, b - a);
+    };
+    for (skip(); (p = data.find('[', p)) != std::string::npos;) {
+        size_t close = data.find(']', p);
+        if (close == std::string::npos) return;
+        std::string name = data.substr(p + 1, close - p - 1);
+        p = close + 1;
+        IniSection section;
+        for (skip(); p < n && data[p] != '['; skip()) {
+            size_t eq = data.find('=', p);
+            if (eq == std::string::npos) { p = n; break; }
+            std::string key = trimmed(p, eq), value;
+            p = eq + 1;
+            while (p < n && (data[p] == ' ' || data[p] == '\t')) p++;
+            bool quoted = p < n && (data[p] == '"' || data[p] == '\'');
+            size_t end = lineEnd(p);
+            if (quoted) {
+                value = data.substr(p + 1, std::min(end, data.find(data[p], p + 1)) - p - 1);
+                p = end;
+            } else {
+                size_t stop = std::min(end, data.find_first_of(";#", p));
+                value = trimmed(p, stop);
+                p = stop;
+            }
+            bool again = section.at(key, false) != section.items.end();
+            if ((quoted || !value.empty()) && (ini.newestFirst || !again)) section.items.emplace_back(key, value);
+        }
+        if (ini.newestFirst || !ini.section(name)) ini.sections.items.emplace_back(name, std::move(section));
+    }
+}
+static std::unique_ptr<IniFile> iniRead(Runner& rt, const std::string& data) {
+    auto ini = std::make_unique<IniFile>();
+    ini->newestFirst = rt.dw.gen.before2024;
+    (gInstanceRefs ? iniParse : iniParseOld)(*ini, data);
+    return ini;
+}
+// GameMaker 2022 writes the newest section and key first (and so turns a file around each time).
 static std::string iniSerialize(const IniFile& ini) {
     std::string out;
-    for (auto& name : ini.sectionOrder) {
-        auto it = ini.sections.find(name);
-        if (it == ini.sections.end()) continue;
-        out += "[" + name + "]\r\n";
-        for (auto& [k, v] : it->second.items) out += k + "=\"" + v + "\"\r\n";
-    }
+    auto each = [&](auto& list, auto&& f) {
+        for (size_t i = 0; i < list.size(); i++) f(list[ini.newestFirst ? list.size() - 1 - i : i]);
+    };
+    each(ini.sections.items, [&](auto& section) {
+        out += "[" + section.first + "]\r\n";
+        each(section.second.items, [&](auto& item) { out += item.first + "=\"" + item.second + "\"\r\n"; });
+    });
     return out;
 }
 static void iniFlush(Runner& rt) {
@@ -414,18 +468,16 @@ static void iniFlush(Runner& rt) {
 }
 GMFN(ini_open) {
     iniFlush(rt);
-    auto ini = std::make_unique<IniFile>();
     std::string data;
-    if (readFile(rt.files->readPath(S(0)), data)) iniParse(*ini, data);
+    readFile(rt.files->readPath(S(0)), data);
+    auto ini = iniRead(rt, data);
     ini->path = rt.files->writePath(S(0));
     rt.files->ini = std::move(ini);
     return Value();
 }
 GMFN(ini_open_from_string) {
     iniFlush(rt);
-    auto ini = std::make_unique<IniFile>();
-    iniParse(*ini, S(0));
-    rt.files->ini = std::move(ini);
+    rt.files->ini = iniRead(rt, S(0));
     return Value();
 }
 GMFN(ini_close) {
@@ -435,11 +487,7 @@ GMFN(ini_close) {
     return Value(s);
 }
 static const std::string* iniFind(Runner& rt, const std::string& sec, const std::string& key) {
-    auto& ini = rt.files->ini;
-    if (!ini) return nullptr;
-    auto s = ini->sections.find(sec);
-    if (s == ini->sections.end()) return nullptr;
-    return s->second.find(key);
+    return rt.files->ini ? rt.files->ini->find(sec, key) : nullptr;
 }
 GMFN(ini_read_string) {
     const std::string* v = iniFind(rt, S(0), S(1));
@@ -457,8 +505,7 @@ GMFN(ini_read_real) {
 static void iniWrite(Runner& rt, const std::string& sec, const std::string& key, const std::string& val) {
     auto& ini = rt.files->ini;
     if (!ini) return;
-    if (!ini->sections.count(sec)) ini->sectionOrder.push_back(sec);
-    ini->sections[sec].set(key, val);
+    ini->set(sec, key, val);
     ini->dirty = true;
 }
 GMFN(ini_write_string) { iniWrite(rt, S(0), S(1), ARG(2).toString()); return Value(); }
@@ -469,18 +516,20 @@ GMFN(ini_write_real) {
     return Value();
 }
 GMFN(ini_key_exists) { return boolV(iniFind(rt, S(0), S(1)) != nullptr); }
-GMFN(ini_section_exists) { return boolV(rt.files->ini && rt.files->ini->sections.count(S(0))); }
+GMFN(ini_section_exists) { return boolV(rt.files->ini && rt.files->ini->section(S(0))); }
+template <typename T> static bool iniErase(IniFile& ini, IniList<T>& list, const std::string& name) {
+    auto it = list.at(name, ini.newestFirst);
+    if (it == list.items.end()) return false;
+    list.items.erase(it);
+    return ini.dirty = true;
+}
 GMFN(ini_key_delete) {
-    auto& ini = rt.files->ini;
-    if (ini) {
-        auto s = ini->sections.find(S(0));
-        if (s != ini->sections.end() && s->second.erase(S(1))) ini->dirty = true;
-    }
+    if (auto& ini = rt.files->ini)
+        if (IniSection* s = ini->section(S(0))) iniErase(*ini, *s, S(1));
     return Value();
 }
 GMFN(ini_section_delete) {
-    auto& ini = rt.files->ini;
-    if (ini && ini->sections.erase(S(0))) ini->dirty = true;
+    if (auto& ini = rt.files->ini) iniErase(*ini, ini->sections, S(0));
     return Value();
 }
 

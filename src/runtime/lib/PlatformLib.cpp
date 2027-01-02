@@ -92,6 +92,7 @@ void registerPlatformBuiltins(Runner& rt) {
         "winphone_tile_small_background_image", "winphone_tile_small_icon_image", "winphone_tile_title",
         "winphone_tile_wide_content"})
         rt.vm.registerBuiltin(n, fn_platform_no);
+    if (rt.dw.gen.before2024) rt.vm.registerBuiltin("analytics_event", fn_platform_nothing);
 }
 
 }  // namespace gm

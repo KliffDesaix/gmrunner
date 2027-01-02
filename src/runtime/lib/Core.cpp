@@ -1,5 +1,6 @@
 // Math, strings, random numbers, colours, types and miscellaneous core functions.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "runtime/Builtins.h"
+#include "runtime/LetterCase.h"
 #include "util/Utf8.h"
 
 namespace gm {
@@ -15,12 +17,40 @@ static double deg(double r) { return r * 180.0 / M_PI; }
 static double rad(double d) { return d * M_PI / 180.0; }
 
 // ---- type conversion
+// A whole number as GameMaker 2024 reads one from text: 0x1F, 0b101 or digits, with _ anywhere between.
+static bool wholeNumber(const char* p, uint64_t& out) {
+    int base = p[0] == '0' && p[1] == 'x' ? 16 : p[0] == '0' && p[1] == 'b' ? 2 : 10;
+    std::string digits;
+    for (p += base == 10 ? 0 : 2; *p; p++)
+        if (*p != '_') digits += *p;
+    if (digits.empty() || !std::isxdigit(static_cast<unsigned char>(digits[0])) || digits.find_first_of("xX") != std::string::npos) return false;
+    char* end = nullptr;
+    out = std::strtoull(digits.c_str(), &end, base);
+    return !*end;
+}
 GMFN(real) {
     const Value& v = ARG(0);
     if (!v.isString()) return Value(v.num());
     const std::string& s = v.str();
     const char* p = s.c_str();
     while (*p == ' ' || *p == '\t') p++;
+    if (rt.dw.gen.gms2) {
+        double x = 0;
+        if (rt.dw.gen.before2024) {  // as much of it as is a number
+            char* end = nullptr;
+            x = std::strtod(p, &end);
+            if (end != p) return Value(x);
+        } else if (p[0] == '0' && (p[1] == 'x' || p[1] == 'b')) {
+            uint64_t whole;
+            if (wholeNumber(p, whole)) return Value(static_cast<double>(whole));
+        } else {
+            char* end = nullptr;
+            x = std::strtod(p, &end);
+            if (end != p && !*end) return Value(x);
+        }
+        rt.vm.error("unable to convert string \"" + s + "\" to number");
+        return Value(std::strtod(p, nullptr));
+    }
     // GameMaker also reads hexadecimal ("0x1F", "$1F").
     if ((p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) || p[0] == '$') {
         const char* h = p[0] == '$' ? p + 1 : p + 2;
@@ -41,7 +71,23 @@ GMFN(string) {
 }
 GMFN(int64) {
     if (!ARG(0).isString()) return Value::i64(ARG(0).toInt64());
-    return Value::i64(std::strtoll(ARG(0).str().c_str(), nullptr, 0));
+    const std::string& s = ARG(0).str();
+    if (!rt.dw.gen.gms2) return Value::i64(std::strtoll(s.c_str(), nullptr, 0));
+    const char* p = s.c_str();
+    while (std::isspace(static_cast<unsigned char>(*p))) p++;
+    char* end = nullptr;
+    int64_t decimal = std::strtoll(p, &end, 10);
+    if (rt.dw.gen.before2024) {  // as much of it as is a number
+        if (end != p) return Value::i64(decimal);
+    } else {
+        bool negative = *p == '-';
+        const char* q = negative || *p == '+' ? p + 1 : p;
+        uint64_t whole;
+        if ((q == p || (q[0] != '0' || (q[1] != 'x' && q[1] != 'b'))) && wholeNumber(q, whole))
+            return Value::i64(static_cast<int64_t>(negative ? 0 - whole : whole));
+    }
+    rt.vm.error("unable to convert string \"" + s + "\" to int64");
+    return Value::i64(decimal);
 }
 GMFN(is_string) { return newerYesNo(ARG(0).isString()); }
 // (Whole number literals are plain numbers in variables; int32s come from buffer_read.)
@@ -69,8 +115,8 @@ GMFN(string_char_at) {
 }
 GMFN(string_byte_at) {
     std::string s = S(0);
-    int i = I(1);
-    if (i < 1 || static_cast<size_t>(i) > s.size()) return Value(0.0);
+    if (s.empty()) return Value(0.0);
+    int i = std::clamp(I(1), 1, static_cast<int>(s.size()));
     return Value(static_cast<double>(static_cast<unsigned char>(s[i - 1])));
 }
 GMFN(string_ord_at) {  // the character code at a position (1-based, clamped like string_char_at)
@@ -94,9 +140,11 @@ GMFN(string_copy) {
 GMFN(string_delete) {
     auto s = u32(ARG(0));
     int64_t n = static_cast<int64_t>(s.size()), i = I(1), count = I(2);
+    if (rt.dw.gen.before2024 && (i < 1 || count < 0)) return Value(utf8Encode(s));
     if (rt.dw.gen.gms2) {
         // A negative position counts from the end, a negative number deletes backwards from it.
-        if (i < 0) i = std::max<int64_t>(1, n + i + 1);
+        if (i < -n || i > n) return Value(utf8Encode(s));
+        if (i < 0) i = n + i + 1;
         if (count < 0) {
             i += count + 1;
             count = -count;
@@ -149,18 +197,23 @@ static std::string replace(const std::string& s, const std::string& from, const 
 }
 GMFN(string_replace_all) { return Value(replace(S(0), S(1), S(2), true)); }
 GMFN(string_replace) { return Value(replace(S(0), S(1), S(2), false)); }
-GMFN(string_upper) {
-    std::string s = S(0);
-    for (char& c : s)
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
-    return Value(s);
+// A letter in the other case, going by LetterCase.h.
+template <size_t N> static Value changeCase(const Value& v, const CaseRun (&runs)[N], bool all) {
+    std::u32string s = u32(v);
+    for (char32_t& c : s) {
+        if (!all && c >= 128) continue;
+        for (const CaseRun& r : runs) {
+            if (c < r.first) break;
+            if (c <= r.last && (c - r.first) % r.step == 0) {
+                c = static_cast<char32_t>(static_cast<int64_t>(c) + r.add);
+                break;
+            }
+        }
+    }
+    return Value(utf8Encode(s));
 }
-GMFN(string_lower) {
-    std::string s = S(0);
-    for (char& c : s)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    return Value(s);
-}
+GMFN(string_upper) { return changeCase(ARG(0), kUpperCase, rt.dw.gen.allLetters); }
+GMFN(string_lower) { return changeCase(ARG(0), kLowerCase, rt.dw.gen.allLetters); }
 template <typename Pred> static std::string filter(const std::string& s, Pred p) {
     std::string out;
     for (char c : s)
@@ -388,6 +441,7 @@ GMFN(color_get_value) { double h, s, v; rgbToHsv(C(0), h, s, v); return Value(v 
 // ---- arrays
 GMFN(array_length_1d) {
     GMArray* a = ARG(0).arr();
+    if (!a && rt.dw.gen.before2024) return Value();
     return Value(a ? static_cast<double>(a->length1d()) : 0.0);
 }
 GMFN(array_height_2d) {

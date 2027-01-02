@@ -2,6 +2,7 @@
 // device mouse, clipboard, URLs, date strings, rounded rectangles, GPU state, grid regions,
 // texture handles, sprite/asset info and weak references.
 #include <dirent.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -569,7 +570,7 @@ GMFN(texture_get_width) {
 static const TextureGroup* textureGroup(Runner& rt, const Value& v) {
     std::string name = v.toString();
     for (auto& g : rt.dw.textureGroups)
-        if (g.name == name) return &g;
+        if (strcasecmp(std::string(g.name).c_str(), name.c_str()) == 0) return &g;
     return nullptr;
 }
 static std::vector<int> groupPages(Runner& rt, const Value& v) {
@@ -699,8 +700,8 @@ GMFN(sprite_get_info) {
     structSet(rt, st, "bbox_bottom", Value(double(sp.marginBottom)));
     structSet(rt, st, "name", Value(std::string(sp.name)));
     structSet(rt, st, "num_subimages", Value(double(sp.frames.size())));
-    structSet(rt, st, "frame_speed", Value(double(sp.playbackSpeed)));
-    structSet(rt, st, "frame_type", Value(double(sp.playbackSpeedType)));
+    structSet(rt, st, "frame_speed", Value(rt.dw.gen.before2024 ? -1.0 : double(sp.playbackSpeed)));
+    structSet(rt, st, "frame_type", Value(rt.dw.gen.before2024 ? -1.0 : double(sp.playbackSpeedType)));
     structSet(rt, st, "use_mask", Value::boolean(!sp.masks.empty()));
     structSet(rt, st, "num_masks", Value(double(sp.masks.size())));
     Value frames = Value::newArray();
@@ -726,6 +727,7 @@ GMFN(sprite_get_info) {
     structSet(rt, st, "frames", frames);
     structSet(rt, st, "nineslice", sp.nineSlice.enabled ? nineSliceStruct(rt, sp.nineSlice) : Value());
     structSet(rt, st, "rotated_bounds", Value::boolean(sp.colKind == 2));
+    if (rt.dw.gen.before2024) return st;
     structSet(rt, st, "messages", Value());
     structSet(rt, st, "frame_info", Value());
     return st;

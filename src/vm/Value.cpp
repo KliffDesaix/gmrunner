@@ -122,7 +122,7 @@ const std::string& Value::str() const { return t_ == VT::String ? u_.s->s : kEmp
 std::string formatReal(double d) {
     if (std::isnan(d)) return "NaN";
     if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
-    char buf[64];
+    char buf[400];  // 1e308 has 309 digits
     double r = std::round(d);
     // Whole numbers as such as far as an int64 goes (known of 2022 and later).
     bool whole = gRealBools ? r >= -9223372036854775808.0 && r < 9223372036854775808.0 : std::fabs(r) < 1e15;
@@ -130,7 +130,7 @@ std::string formatReal(double d) {
         snprintf(buf, sizeof buf, "%.0f", r == 0 ? 0.0 : r);
     } else {
         snprintf(buf, sizeof buf, "%.2f", d);
-        if (std::string(buf) == "-0.00") return "0.00";
+        if (!gRealBools && std::string(buf) == "-0.00") return "0.00";
     }
     return buf;
 }

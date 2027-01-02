@@ -156,10 +156,12 @@ GMFN(date_compare_time) {
     return Value(sign(a.hour * 3600.0 + a.minute * 60 + a.second, b.hour * 3600.0 + b.minute * 60 + b.second));
 }
 GMFN(date_date_of) {
+    if (rt.dw.gen.before2024) return Value(std::floor(D(0)));
     Fields f = fieldsOf(D(0));
     return Value(dateOf(f.year, f.month, f.day, 0, 0, 0.5, gUtc));
 }
 GMFN(date_time_of) {  // the same time on 1970-01-01
+    if (rt.dw.gen.before2024) return Value(D(0) - std::floor(D(0)));
     Fields f = fieldsOf(D(0));
     return Value(dateOf(1970, 1, 1, f.hour, f.minute, f.second + 0.5, gUtc));
 }

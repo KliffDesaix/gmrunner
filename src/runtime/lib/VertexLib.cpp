@@ -499,6 +499,7 @@ GMFN(matrix_transform_vertex) {  // (matrix, x, y, z, [w], [dest])
     Mat m;
     if (!matArg(ARG(0), m)) return Value();
     float x = static_cast<float>(D(1)), y = static_cast<float>(D(2)), z = static_cast<float>(D(3));
+    if (rt.dw.gen.before2024) argc = std::min(argc, 4);
     bool hasW = argc > 4;
     float w = hasW && !ARG(4).isUndefined() ? static_cast<float>(D(4)) : 1;
     float r[4] = {m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w,
@@ -673,8 +674,9 @@ GMFN(draw_light_get) {  // [enabled, type (0 dir / 1 point), x, y, z, range, col
     GMArray* a = arr.writableArray();
     a->rows.resize(1);
     const float* d = g_lights.dirOrPos[i];
-    a->rows[0] = {Value(g_lights.on[i] ? 1.0 : 0.0), Value(g_lights.point[i] ? 1.0 : 0.0), Value(double(d[0])),
-                  Value(double(d[1])), Value(double(d[2])), Value(g_lights.point[i] ? double(d[3]) : 1.0),
+    const double way = rt.dw.gen.before2024 && !g_lights.point[i] ? -1 : 1;  // where the light comes from
+    a->rows[0] = {Value(g_lights.on[i] ? 1.0 : 0.0), Value(g_lights.point[i] ? 1.0 : 0.0), Value(way * d[0]),
+                  Value(way * d[1]), Value(way * d[2]), Value(g_lights.point[i] ? double(d[3]) : 1.0),
                   Value(static_cast<double>(g_lights.color[i] | 0xFF000000u))};
     return arr;
 }

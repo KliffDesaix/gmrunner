@@ -330,6 +330,7 @@ GMFN(array_insert) {  // (array, index, values...); a gap before the index is fi
     auto* r = writableRow(arr);
     if (!r) return Value();
     int64_t i = I(1), n = static_cast<int64_t>(r->size());
+    if (i < 0 && rt.dw.gen.before2024) return rt.vm.error("array_insert: negative index"), Value();
     if (i < 0) i = std::max<int64_t>(0, n + i);
     if (i > n) r->resize(static_cast<size_t>(i), Value(0.0));
     r->insert(r->begin() + i, args + std::min(2, argc), args + argc);
@@ -340,6 +341,7 @@ GMFN(array_delete) {  // (array, index, number): a negative number deletes backw
     auto* r = writableRow(arr);
     if (!r) return Value();
     int64_t i = I(1), count = I(2), n = static_cast<int64_t>(r->size());
+    if (rt.dw.gen.before2024 && (i < 0 || count < 0 || i > n)) return rt.vm.error("array_delete: index out of range"), Value();
     if (count < 0) {
         i += count + 1;
         count = -count;
@@ -354,6 +356,16 @@ GMFN(array_copy) {  // (dest, dest index, source, source index, length)
     auto* dst = writableRow(dest);
     auto* src = rowOf(source);
     if (!dst || !src) return Value();
+    if (rt.dw.gen.before2024) {  // what lies outside of either array on the left is left out
+        std::vector<Value> from = *src;
+        int64_t to = I(1), at = I(3), count = std::min<int64_t>(I(4), static_cast<int64_t>(from.size()) - at);
+        for (int64_t k = 0; k < count; k++) {
+            if (at + k < 0 || to + k < 0) continue;
+            if (static_cast<size_t>(to + k) >= dst->size()) dst->resize(static_cast<size_t>(to + k + 1), Value(0.0));
+            (*dst)[to + k] = from[at + k];
+        }
+        return Value();
+    }
     Span sp = span(static_cast<int64_t>(src->size()), args, argc, 3);
     if (sp.loops <= 0) return Value();
     std::vector<Value> items;  // the arrays can be the same one

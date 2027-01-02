@@ -1,5 +1,6 @@
 // Runtime-owned resource pools: ds_* structures, files/ini, particle systems, time sources.
 #pragma once
+#include <algorithm>
 
 #include <cstdint>
 #include <deque>
@@ -106,29 +107,39 @@ struct DsStore {
 
 // ---- files
 
-// The keys and values of an ini section, in the order they were added.
-struct IniSection {
-    std::vector<std::pair<std::string, std::string>> items;
-    std::string* find(const std::string& key) {
-        for (auto& [k, v] : items)
-            if (k == key) return &v;
-        return nullptr;
-    }
-    void set(const std::string& key, const std::string& value) {
-        if (std::string* v = find(key)) *v = value;
-        else items.push_back({key, value});
-    }
-    bool erase(const std::string& key) {
-        for (auto it = items.begin(); it != items.end(); ++it)
-            if (it->first == key) return items.erase(it), true;
-        return false;
+// An ini file's sections and their keys, in the order they were added. GameMaker 2022 looks for the newest
+// first, and keeps both when a file has the same section or key twice; for later versions the first counts.
+template <typename T> struct IniList {
+    std::vector<std::pair<std::string, T>> items;
+    typename std::vector<std::pair<std::string, T>>::iterator at(const std::string& name, bool newest) {
+        if (newest)
+            for (auto it = items.end(); it != items.begin();)
+                if ((--it)->first == name) return it;
+        return newest ? items.end() : std::find_if(items.begin(), items.end(), [&](auto& i) { return i.first == name; });
     }
 };
+using IniSection = IniList<std::string>;
 struct IniFile {
     std::string path;
-    std::map<std::string, IniSection> sections;
-    std::vector<std::string> sectionOrder;
+    IniList<IniSection> sections;
+    bool newestFirst = false;
     bool dirty = false;
+    IniSection* section(const std::string& name) {
+        auto it = sections.at(name, newestFirst);
+        return it == sections.items.end() ? nullptr : &it->second;
+    }
+    std::string* find(const std::string& sec, const std::string& key) {
+        IniSection* s = section(sec);
+        if (!s) return nullptr;
+        auto it = s->at(key, newestFirst);
+        return it == s->items.end() ? nullptr : &it->second;
+    }
+    void set(const std::string& sec, const std::string& key, const std::string& value) {
+        if (std::string* v = find(sec, key)) { *v = value; return; }
+        IniSection* s = section(sec);
+        if (!s) s = &sections.items.emplace_back(sec, IniSection()).second;
+        s->items.emplace_back(key, value);
+    }
 };
 
 struct TextFile {
