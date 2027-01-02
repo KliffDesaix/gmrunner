@@ -277,7 +277,11 @@ Runner::BBox Runner::bboxAt(const Instance* inst, double x, double y, bool exact
     return {single(l), single(t), single(r), single(bt), true};
 }
 
-Runner::BBox Runner::bbox(const Instance* inst) const { return bboxAt(inst, inst->x, inst->y); }
+static void boxNeeded(const Instance* inst, double x, double y) { inst->boxX = x, inst->boxY = y; }
+Runner::BBox Runner::bbox(const Instance* inst) const {
+    boxNeeded(inst, inst->x, inst->y);
+    return bboxAt(inst, inst->x, inst->y);
+}
 
 bool Runner::instancesCollide(const Instance* a, double ax, double ay, const Instance* b) const {
     int32_t sa = maskSprite(a), sb = maskSprite(b);
@@ -285,6 +289,7 @@ bool Runner::instancesCollide(const Instance* a, double ax, double ay, const Ins
     const bool exact = dw.gen.exactCollisions;
     const double edge = exact ? 0 : 1;  // rounded boxes include their right and bottom pixels
     BBox A = bboxAt(a, ax, ay), B = bbox(b);
+    boxNeeded(a, ax, ay);
     if (A.left >= B.right + edge || A.right + edge <= B.left || A.top >= B.bottom + edge || A.bottom + edge <= B.top)
         return false;
     const Sprite &pa = dw.sprites[sa], &pb = dw.sprites[sb];
@@ -360,8 +365,9 @@ bool Runner::pointInInstance(const Instance* inst, double px, double py, bool pr
     if (s < 0) return false;
     const bool fine = dw.gen.exactCollisions && !dw.gen.wholePixelShapes;
     const double edge = dw.gen.exactCollisions ? -0.00001 : 1.0;
-    BBox b = bbox(inst);
+    BBox b = bboxAt(inst, inst->x, inst->y);
     if (px >= b.right + edge || px < b.left || py >= b.bottom + edge || py < b.top) return false;
+    boxNeeded(inst, inst->x, inst->y);
     const Sprite& sp = dw.sprites[s];
     ColKind kind = kindOf(dw, sp);
     if (kind == ColKind::RotatedBox) {
@@ -388,8 +394,9 @@ bool Runner::rectInInstance(const Instance* inst, double x1, double y1, double x
     const double edge = exact ? 0 : 1;
     if (x1 > x2) std::swap(x1, x2);
     if (y1 > y2) std::swap(y1, y2);
-    BBox b = bbox(inst);
+    BBox b = bboxAt(inst, inst->x, inst->y);
     if (x1 >= b.right + edge || x2 < b.left || y1 >= b.bottom + edge || y2 < b.top) return false;
+    boxNeeded(inst, inst->x, inst->y);
     const Sprite& sp = dw.sprites[s];
     if (sp.frames.empty()) return false;
     ColKind kind = kindOf(dw, sp);
@@ -431,8 +438,9 @@ bool Runner::ellipseInInstance(const Instance* inst, double x1, double y1, doubl
     if (!exact) x1 = roundEven(x1), x2 = roundEven(x2), y1 = roundEven(y1), y2 = roundEven(y2);
     if (x1 > x2) std::swap(x1, x2);
     if (y1 > y2) std::swap(y1, y2);
-    BBox b = bbox(inst);
+    BBox b = bboxAt(inst, inst->x, inst->y);
     if (x1 >= b.right || x2 < b.left || y1 >= b.bottom || y2 < b.top) return false;
+    boxNeeded(inst, inst->x, inst->y);
     if (x1 == x2 || y1 == y2) return rectInInstance(inst, x1, y1, x2, y2, precise);
     double cx = (x1 + x2) * 0.5, cy = (y1 + y2) * 0.5;
     double px = b.right <= cx ? b.right : b.left, py = b.bottom <= cy ? b.bottom : b.top;
@@ -481,10 +489,11 @@ bool Runner::lineInInstance(const Instance* inst, double x1, double y1, double x
     if (s < 0) return false;
     const bool exact = dw.gen.exactCollisions, fine = exact && !dw.gen.wholePixelShapes;
     const double edge = exact ? 0 : 1, clip = edge;
-    BBox b = bbox(inst);
+    BBox b = bboxAt(inst, inst->x, inst->y);
     if (std::min(x1, x2) >= b.right + edge || std::max(x1, x2) < b.left || std::min(y1, y2) >= b.bottom + edge ||
         std::max(y1, y2) < b.top)
         return false;
+    boxNeeded(inst, inst->x, inst->y);
     if (x2 < x1) std::swap(x1, x2), std::swap(y1, y2);
     if (x1 < b.left) {
         y1 += (b.left - x1) * (y2 - y1) / (x2 - x1);

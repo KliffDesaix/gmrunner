@@ -222,6 +222,7 @@ void DevTools::finish(const RunOptions& opt) {
 int runSmoke(Runner& rt, const DataWin& dw, const RunOptions& opt) {
     using Kind = Runner::DiagKind;
     rt.collectDiagnostics = true;
+    rt.ignoreGameEnd = true;
     static const int kKeys[] = {VK_ENTER, 'Z', VK_SPACE, 'X', VK_DOWN, VK_UP, VK_RIGHT, VK_LEFT, 'C'};
     long frame = 0, gameEnds = 0, crashes = 0;
     int keyIndex = 0, heldKey = -1;
@@ -288,7 +289,7 @@ int runSmoke(Runner& rt, const DataWin& dw, const RunOptions& opt) {
         index += "sheet_" + std::to_string(sheetCount) + " #" + std::to_string(sheetCells) + ": " + room + "\n";
         if (++sheetCells == 16) flushSheet();
     };
-    for (size_t r = 0; r < dw.rooms.size(); r++) {
+    for (size_t r = opt.smokePart; r < dw.rooms.size(); r += opt.smokeParts) {
         long before = 0;
         for (auto& [m, e] : rt.diagnostics)
             if (e.kind == Kind::Error || e.kind == Kind::Compile) before += e.count;

@@ -101,6 +101,7 @@ GMFN(instance_change) {
     self->solid = o.solid;
     self->persistent = o.persistent;
     self->depth = o.depth;
+    if (rt.dw.gen.since2022) rt.settleLater(self);
     if (self->physics) self->physics->world->destroyBody(self);
     if (rt.physics) rt.physics->buildBody(self);
     if (perf) {
@@ -119,6 +120,14 @@ GMFN(instance_copy) {
     inst->createOrder = order;
     inst->withOrder = withOrder;
     inst->methodToken.reset();
+    inst->toSettle = inst->toFront = false;
+    if (inst->layerElement >= 0) {  // an element of its own
+        Layer* L = rt.layerById(self->layer);
+        inst->layerElement = -1;
+        if (L) rt.addInstanceToLayer(inst, *L);
+    } else if (rt.dw.gen.since2022) {
+        rt.placeAtDepth(inst);
+    }
     if (gTypedRefs) inst->vars.forEach([](int32_t, Value& v) {  // arrays are copied, not shared as before
         if (GMArray* a = v.arr()) {
             auto* copy = new GMArray(*a);
@@ -197,9 +206,11 @@ static Value listHits(Runner& rt, Instance* self, Instance* other, const Value& 
 // What self meets when placed at (x, y).
 static Value placeTarget(Runner& rt, Instance* self, Instance* other, double x, double y, const Value& target) {
     if (!self) return noone();
-    return firstHit(rt, self, other, target,
-                    [&](Instance* i) { return i != self && Runner::sameSpace(self, i) && rt.instancesCollide(self, x, y, i); },
-                    [&](int32_t map) { return rt.tilemapPlace(self, x, y, map); });
+    Value hit = firstHit(rt, self, other, target,
+                         [&](Instance* i) { return i != self && Runner::sameSpace(self, i) && rt.instancesCollide(self, x, y, i); },
+                         [&](int32_t map) { return rt.tilemapPlace(self, x, y, map); });
+    rt.bbox(self);  // its bounding box is back where it is
+    return hit;
 }
 GMFN(place_meeting) { return boolV(placeTarget(rt, self, other, D(0), D(1), ARG(2)).num() != kNoone); }
 GMFN(instance_place) { return placeTarget(rt, self, other, D(0), D(1), ARG(2)); }
@@ -437,7 +448,8 @@ GMFN(motion_add) {
 }
 GMFN(move_towards_point) {
     if (!self) return Value();
-    self->setHVSpeed(D(0) - self->x, D(1) - self->y);
+    if (rt.dw.gen.exactCollisions && D(0) == self->x && D(1) == self->y) self->direction = rt.dw.gen.before2024 ? 0 : 270;
+    else self->setHVSpeed(D(0) - self->x, D(1) - self->y);
     self->setSpeed(D(2));
     return Value();
 }

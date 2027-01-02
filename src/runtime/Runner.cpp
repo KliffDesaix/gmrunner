@@ -33,6 +33,7 @@ void Instance::setHVSpeed(double h, double v) {
     if (hspeed == 0) {
         if (vspeed > 0) direction = 270;
         else if (vspeed < 0) direction = 90;
+        else if (gInstanceRefs && !gTypedRefs) direction = 0;  // GameMaker 2022
     } else {
         float dd = std::atan2(vspeed, hspeed) * 180.0f / static_cast<float>(M_PI);
         direction = dd <= 0 ? -dd : 360.0f - dd;
@@ -185,6 +186,9 @@ const Handler* Runner::findEvent(int32_t object, uint32_t type, uint32_t& subtyp
 }
 
 bool Runner::runHandler(Instance* inst, const Handler& h, uint32_t type, uint32_t subtype, Instance* other) {
+    if (dw.gen.since2022 && !runAnyway && leavingRoom() && type != EV_CLEANUP &&
+        !(type == EV_OTHER && (subtype == OTHER_ROOM_END || subtype == OTHER_GAME_END)))
+        return true;
     EventCtx saved = ctx;
     ctx = {h.owner, static_cast<int32_t>(type), static_cast<int32_t>(subtype)};
     if (h.code >= 0) vm.run(h.code, inst, other ? other : inst);
@@ -237,7 +241,8 @@ Instance* Runner::createInstance(double x, double y, int32_t object, int32_t id,
     inst->visible = o.visible;
     inst->solid = o.solid;
     inst->persistent = o.persistent;
-    inst->depth = o.depth;
+    if (dw.gen.before2024) inst->pathScale = 0;  // until path_start
+    inst->depth = inst->listDepth = o.depth;
     inst->createOrder = createCounter++;
     inst->withOrder = withCounter++;
     inst->createdStep = stepCount;
@@ -316,7 +321,8 @@ void Runner::collectTargets(int32_t target, Instance* self, Instance* other, std
             if (other) out.push_back(other);
             return;
         case INST_ALL:
-            forEachInstanceOf(-1, [&](Instance* i) { out.push_back(i); });
+            for (Instance* i : listOfAll())
+                if (live(i)) out.push_back(i);
             return;
         case INST_GLOBAL:
             out.push_back(&globalSelf);
@@ -337,10 +343,16 @@ void Runner::collectTargets(int32_t target, Instance* self, Instance* other, std
 
 // GameMaker's native runners visit an object's instances (or all) from the youngest to the oldest, children
 // included (its HTML5 runner goes the other way). It shows when the block leaves state behind for
-// the next instance, such as a blend mode.
+// the next instance, such as a blend mode. From 2022 on (at least) two instances are visited the other way round.
 void Runner::collectWithTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out) {
     collectTargets(target, self, other, out);
     if (!dw.gen.gms2 || out.size() < 2 || (target < 0 && target != INST_ALL)) return;
+    if (dw.gen.since2022) {
+        // While a room's instances get their Create events, those still waiting aren't visited in 2024.
+        if (!dw.gen.before2024) out.erase(std::remove_if(out.begin(), out.end(), [](Instance* i) { return i->waiting; }), out.end());
+        if (out.size() != 2) std::reverse(out.begin(), out.end());
+        return;
+    }
     auto younger = [](Instance* a, Instance* b) { return a->withOrder > b->withOrder; };
     std::reverse(out.begin(), out.end());
     if (!std::is_sorted(out.begin(), out.end(), younger)) std::sort(out.begin(), out.end(), younger);
@@ -353,6 +365,27 @@ void Runner::reorderCarried(std::vector<Instance*> carried) {
         return a->depth != b->depth ? a->depth < b->depth : a->createOrder < b->createOrder;
     });
     for (Instance* i : carried) i->withOrder = withCounter++;
+}
+
+// GameMaker 2022 keeps the list of all instances sorted by the depth they started with; 2024 in the order
+// they came, and turns those carried to another room around (Runner::leaveRoom).
+std::vector<Instance*> Runner::listOfAll() const {
+    std::vector<Instance*> all = instances;
+    auto before = [](Instance* a, Instance* b) {
+        return a->listDepth != b->listDepth ? a->listDepth < b->listDepth : a->createOrder < b->createOrder;
+    };
+    if (dw.gen.before2024 && !std::is_sorted(all.begin(), all.end(), before)) std::sort(all.begin(), all.end(), before);
+    return all;
+}
+
+void Runner::moveToEnd(const std::vector<Instance*>& some) {
+    std::set<int32_t> objects;
+    for (Instance* i : some) {
+        i->createOrder = createCounter++;
+        objects.insert(i->object);
+    }
+    for (int32_t o : objects)
+        std::stable_sort(byObject[o].begin(), byObject[o].end(), [](Instance* a, Instance* b) { return a->createOrder < b->createOrder; });
 }
 
 bool Runner::objectIs(int32_t object, int32_t ancestor) const {
@@ -377,7 +410,52 @@ void Runner::setActive(Instance* inst, bool active) {
     // Those of a hidden UI layer stay away until it is shown.
     if (active && inst->uiSpace)
         if (const Layer* L = layerById(inst->layer); L && !L->visible) return;
+    if (inst->active && !active) inst->inactiveSince = stepCount, inst->inactivePhase = phase;
+    if (!inst->active && active && dw.gen.since2022 && inst->inactivePhase < phase && !inst->uiSpace) {
+        inst->toFront = true;
+        settleLater(inst);
+    }
+    if (!inst->active && active && dw.gen.since2022 && inst->inactiveSince < stepCount && !inst->uiSpace) inst->backAgain = someBack = true;
     inst->active = active;
+}
+
+void Runner::placeAtDepth(Instance* inst, bool front) {
+    inst->drawnAt = static_cast<int32_t>(std::max(-2147483000.0, std::min(2147483000.0, static_cast<double>(inst->depth))));
+    if (front) inst->drawOrder = --frontOrder;
+    if (!depthLayers.count(inst->drawnAt)) depthLayers[inst->drawnAt] = layerOrder++;
+}
+
+void Runner::settleLater(Instance* inst) {
+    if (inst->toSettle) return;
+    inst->toSettle = true;
+    unsettled.push_back(inst->id);
+}
+
+void Runner::settleDepths() {
+    phase++;
+    if (unsettled.empty()) return;
+    std::vector<int32_t> ids;
+    ids.swap(unsettled);
+    for (int32_t id : ids) {
+        auto it = byId.find(id);
+        if (it == byId.end()) continue;
+        Instance* i = it->second;
+        const bool front = i->toFront;
+        i->toSettle = i->toFront = false;
+        if (i->destroyed) continue;
+        if (i->layerElement < 0) {
+            if (front || static_cast<int64_t>(i->depth) != i->drawnAt) placeAtDepth(i);
+            continue;
+        }
+        Layer* L = layerById(i->layer);
+        if (!L || static_cast<int64_t>(i->depth) != static_cast<int64_t>(L->depth)) {
+            removeInstanceFromLayer(i);
+            placeAtDepth(i);
+        } else if (front) {
+            auto at = std::find(L->elements.begin(), L->elements.end(), i->layerElement);
+            if (at != L->elements.end()) std::rotate(L->elements.begin(), at, at + 1);
+        }
+    }
 }
 
 // Instances in the order GameMaker dispatches events: object by object (ascending object
@@ -466,6 +544,12 @@ void Runner::freeInstance(Instance* inst) {
 
 void Runner::sweepDestroyed() {
     if (!detached.empty() && stepCount % 64 == 0) sweepDetached();
+    if (someBack) {  // those activated again go to the end of the lists
+        auto back = std::stable_partition(instances.begin(), instances.end(), [](Instance* i) { return !i->backAgain; });
+        for (auto it = back; it != instances.end(); ++it) (*it)->backAgain = false;
+        moveToEnd(std::vector<Instance*>(back, instances.end()));
+        someBack = false;
+    }
     bool any = false;
     for (Instance* i : instances)
         if (i->destroyed) {
@@ -525,18 +609,30 @@ void Runner::runInstanceCreate(Instance* inst, int32_t creationCode, int32_t pre
 
 // Room Start and Room End: those on UI layers in the order they were made.
 std::vector<Instance*> Runner::roomEventOrder() {
-    std::vector<Instance*> all = snapshot();
+    std::vector<Instance*> all;
+    if (dw.gen.since2022) collectTargets(INST_ALL, nullptr, nullptr, all);  // not object by object
+    else all = snapshot();
     auto ui = std::stable_partition(all.begin(), all.end(), [](Instance* i) { return !i->uiSpace; });
     std::stable_sort(ui, all.end(), [](Instance* a, Instance* b) { return a->createOrder < b->createOrder; });
     return all;
 }
 
-void Runner::leaveRoom() {
+void Runner::leaveRoom(bool restarting) {
+    settleDepths();
     for (Instance* i : roomEventOrder()) performEvent(i, EV_OTHER, OTHER_ROOM_END);
-    if (dw.gen.gms2 && !roomPersistent)
-        for (Instance* i : snapshot())
+    if (restarting && dw.gen.since2022) {  // the whole game ends
+        for (Instance* i : roomEventOrder()) performEvent(i, EV_OTHER, OTHER_GAME_END);
+        for (Instance* i : roomEventOrder())
+            if (!i->uiSpace) performEvent(i, EV_CLEANUP, 0);
+    } else if (dw.gen.gms2 && !roomPersistent)
+        for (Instance* i : dw.gen.since2022 ? roomEventOrder() : snapshot())
             if (!i->persistent && !i->uiSpace) performEvent(i, EV_CLEANUP, 0);
     if (ui) ui->leaveRoom();
+    settleDepths();
+    for (const Layer& L : layers)
+        for (size_t at = 0; at < L.elements.size(); at++)
+            if (const LayerElement* e = elementById(L.elements[at]); e && e->type == ElementType::Instance)
+                if (Instance* i = findForAccess(e->instance)) i->drawOrder = static_cast<int64_t>(at);
     std::vector<Instance*> keep, saved;
     for (Instance* i : instances) {
         if (i->uiSpace && !i->destroyed) {  // UI layers go from room to room as they are
@@ -566,18 +662,24 @@ void Runner::leaveRoom() {
         s.tiles = tiles;
         s.layers = layers;
         s.layerElements = layerElements;
+        s.depthLayers = depthLayers;
         s.roomCameras = std::move(roomCameras);
         s.views = views;
         s.backgrounds = backgrounds;
         s.physics = physics;
     }
+    depthLayers.clear();
     physics.reset();
     if (!roomPersistent)
         for (int32_t c : roomCameras)
             if (c >= 0 && static_cast<size_t>(c) < cameras.size()) cameras[c].live = false;
     roomCameras.clear();
     instances.swap(keep);
-    reorderCarried(instances);
+    if (!dw.gen.since2022) reorderCarried(instances);
+    else if (!dw.gen.before2024) {
+        auto room = std::stable_partition(instances.begin(), instances.end(), [](Instance* i) { return i->uiSpace != 0; });
+        std::reverse(room, instances.end());
+    }
     if (particles) particles->roomEnd();
     if (sequences) sequences->roomEnd(roomPersistent);
 }
@@ -594,6 +696,20 @@ void Runner::loadRoom(int32_t r, bool first) {
         return;
     }
     const Room& rm = dw.rooms[r];
+    // Persistent instances carried over rejoin the layer with the same name, if this room has one.
+    // They keep their order, but from 2022 on they are drawn before the room's own.
+    auto joinLayers = [&] {
+        std::vector<Instance*> some;
+        for (Instance* i : instances)
+            if (i->persistent && i->layerElement < 0 && !i->uiSpace) some.push_back(i);
+        if (dw.gen.since2022)
+            std::stable_sort(some.begin(), some.end(), [](Instance* a, Instance* b) { return a->drawOrder > b->drawOrder; });
+        for (Instance* i : some) {
+            Layer* L = i->persistLayer.empty() ? nullptr : layerByName(i->persistLayer);
+            if (L) addInstanceToLayer(i, *L);
+            else if (dw.gen.since2022) placeAtDepth(i);
+        }
+    };
     room = r;
     roomWidth = rm.width;
     roomHeight = rm.height;
@@ -605,6 +721,15 @@ void Runner::loadRoom(int32_t r, bool first) {
     viewsEnabled = (rm.flags & 1) != 0;
     if (debugTrace) log("[room] -> %.*s", int(rm.name.size()), rm.name.data());
 
+    // From 2022 on the objects' lists then start with this room's instances, before those carried here.
+    std::vector<Instance*> carried;
+    if (dw.gen.since2022) {
+        for (Instance* i : listOfAll())
+            if (!i->uiSpace) carried.push_back(i);
+        if (!dw.gen.before2024) std::reverse(carried.begin(), carried.end());
+        for (Instance* i : carried) i->listDepth = i->depth;
+    }
+
     auto saved = savedRooms.find(r);
     if (saved != savedRooms.end()) {
         for (Instance* i : saved->second.instances) {
@@ -613,9 +738,12 @@ void Runner::loadRoom(int32_t r, bool first) {
             byId[i->id] = i;
             byObject[i->object].push_back(i);
         }
+        moveToEnd(carried);
         tiles = saved->second.tiles;
         layers = saved->second.layers;
         layerElements = saved->second.layerElements;
+        depthLayers = saved->second.depthLayers;
+        joinLayers();
         roomCameras = saved->second.roomCameras;
         views = saved->second.views;
         backgrounds = saved->second.backgrounds;
@@ -891,30 +1019,33 @@ void Runner::loadRoom(int32_t r, bool first) {
                 inst->layer = static_cast<int32_t>(lit->second->id);
             }
         }
+        inst->listDepth = inst->depth;
+        inst->waiting = true;
         if (physics) physics->buildBody(inst);
         created.push_back({inst, ri.creationCode, ri.preCreateCode});
     }
-    // Room instances join their layers in each layer's own order; persistent instances carried
-    // over rejoin the layer with the same name, if this room has one.
+    moveToEnd(carried);
+    // Room instances join their layers in each layer's own order.
     for (auto& L : rm.layers)
         if (Layer* lay = layerById(static_cast<int32_t>(L.id)))
             for (uint32_t id : L.instanceIds) {
                 auto it = byId.find(static_cast<int32_t>(id));
                 if (it != byId.end() && !it->second->destroyed && it->second->layerElement < 0)
-                    addInstanceToLayer(it->second, *lay);
+                    addInstanceToLayer(it->second, *lay, false);
             }
-    for (Instance* i : instances)
-        if (i->persistent && i->layerElement < 0 && !i->persistLayer.empty())
-            if (Layer* lay = layerByName(i->persistLayer)) addInstanceToLayer(i, *lay);
+    joinLayers();
     if (ui && !dw.uiLayers.empty()) ui->start(created);
     for (auto& [inst, cc, pc] : created) {
+        inst->waiting = false;
         if (inst->destroyed) continue;
         // GMS2: once a Create event asks for another room, the remaining instances are still
         // created but skip Create and creation code (unless persistent). A title
         // room relies on this to stop reloading itself.
         bool roomChangeRequested = pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded;
         if (dw.gen.gms2 && roomChangeRequested && !inst->uiSpace && !inst->persistent && !rm.persistent) continue;
+        runAnyway = roomChangeRequested;
         runInstanceCreate(inst, cc, pc);
+        runAnyway = false;
     }
     if (first)
         for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_GAME_START);
@@ -1313,6 +1444,7 @@ void Runner::doOutsideRoom() {
 // when the other object (or a parent of either) already registered the reverse pair.
 void Runner::buildCollisionPairs() {
     collisionPairs.clear();
+    collisionPartners.clear();
     std::vector<char> done(dw.objects.size(), 0);
     auto parentOf = [&](int32_t o) {
         int32_t p = dw.objects[o].parent;
@@ -1340,6 +1472,17 @@ void Runner::buildCollisionPairs() {
     for (size_t o = 0; o < dw.objects.size(); o++) add(static_cast<int32_t>(o), 0);
 }
 
+// For each object the objects it or they have a collision event with, parents' events included.
+void Runner::findCollisionPartners() {
+    std::vector<std::set<int32_t>> with(dw.objects.size());
+    for (auto& [id1, targets] : collisionPairs)
+        for (int32_t id2 : targets)
+            for (int32_t a : family[id1])
+                for (int32_t b : family[id2]) with[a].insert(b), with[b].insert(a);
+    collisionPartners.assign(with.size(), {});
+    for (size_t o = 0; o < with.size(); o++) collisionPartners[o].assign(with[o].begin(), with[o].end());
+}
+
 // Collisions (as YoYo's runner, HandleCollision): every registered pair is tested once per
 // step. On contact, if either is solid both go back to their previous position; then both
 // instances get their collision event (matched up the other object's parent chain first).
@@ -1348,7 +1491,64 @@ void Runner::doCollisions() {
         performEvent(self, EV_COLLISION, static_cast<uint32_t>(other->object), other);
     };
     auto newThisStep = [&](const Instance* i) { return dw.gen.gms2 && i->createdStep == stepCount && stepCount > 0; };
+    auto meet = [&](Instance* inst1, Instance* inst2) {
+        auto putBack = [&] {
+            for (Instance* i : {inst1, inst2}) {
+                i->x = i->xprevious;
+                i->y = i->yprevious;
+                i->pathPosition = i->pathPositionPrevious;
+            }
+        };
+        if (inst1->solid || inst2->solid) putBack();
+        // Both events run even if the first destroys an instance (it's only marked).
+        collisionEvent(inst1, inst2);
+        collisionEvent(inst2, inst1);
+        if (dw.gen.solidsStay || !(inst1->solid || inst2->solid)) return;
+        // Before GameMaker 2024 both then move on (the events may have turned them), and go back if
+        // they still touch. Their bounding boxes are not worked out again for that: unless something
+        // in the events needed them, they are the ones that met, so that both go back.
+        for (Instance* i : {inst1, inst2}) adaptPath(i);
+        double to[4], *p = to;
+        for (Instance* i : {inst1, inst2}) {
+            *p++ = i->x + i->hspeed;
+            *p++ = i->y + i->vspeed;
+            if (dw.gen.since2022) i->x = i->boxX, i->y = i->boxY;
+            else i->x = p[-2], i->y = p[-1];
+        }
+        bool touch = instancesCollide(inst1, inst1->x, inst1->y, inst2);
+        inst1->x = to[0], inst1->y = to[1], inst2->x = to[2], inst2->y = to[3];
+        if (touch) putBack();
+    };
     std::vector<Instance*> pool1, pool2;
+    if (dw.gen.since2022) {
+        // Those that moved come first, then the rest, both from the newest to the oldest; each with the
+        // ones after it that it touches. (GameMaker finds those in a search tree: with several at once
+        // their order depends on everything in the room.)
+        if (collisionPartners.empty()) findCollisionPartners();
+        for (Instance* i : instances) {
+            i->collideRank = 0;
+            if (live(i) && !collisionPartners[i->object].empty()) pool1.push_back(i);
+        }
+        auto moved = [](const Instance* i) { return i->x != i->xprevious || i->y != i->yprevious; };
+        std::sort(pool1.begin(), pool1.end(), [&](const Instance* a, const Instance* b) {
+            const bool ma = moved(a), mb = moved(b);
+            return ma != mb ? ma : a->createOrder > b->createOrder;
+        });
+        for (size_t i = 0; i < pool1.size(); i++) pool1[i]->collideRank = static_cast<uint32_t>(i + 1);
+        for (Instance* inst1 : pool1) {
+            if (!live(inst1)) continue;
+            pool2.clear();
+            for (int32_t o : collisionPartners[inst1->object])
+                for (Instance* i : byObject[o])
+                    if (i->collideRank > inst1->collideRank && live(i) && sameSpace(inst1, i) &&
+                        instancesCollide(inst1, inst1->x, inst1->y, i))
+                        pool2.push_back(i);
+            std::sort(pool2.begin(), pool2.end(), [](Instance* a, Instance* b) { return a->collideRank < b->collideRank; });
+            for (size_t b = 0; b < pool2.size() && live(inst1); b++)
+                if (live(pool2[b]) && (b == 0 || instancesCollide(inst1, inst1->x, inst1->y, pool2[b]))) meet(inst1, pool2[b]);
+        }
+        return;
+    }
     for (auto& [id1, targets] : collisionPairs) {
         pool1.clear();
         forEachInstanceOf(id1, [&](Instance* i) { pool1.push_back(i); });
@@ -1364,26 +1564,7 @@ void Runner::doCollisions() {
                     if (inst2 == inst1 || !live(inst2) || newThisStep(inst2) || !sameSpace(inst1, inst2)) continue;
                     if (inst1->object == inst2->object && b < a) continue;  // same pair, other way round
                     if (!instancesCollide(inst1, inst1->x, inst1->y, inst2)) continue;
-                    auto putBack = [&] {
-                        for (Instance* i : {inst1, inst2}) {
-                            i->x = i->xprevious;
-                            i->y = i->yprevious;
-                            i->pathPosition = i->pathPositionPrevious;
-                        }
-                    };
-                    if (inst1->solid || inst2->solid) putBack();
-                    // Both events run even if the first destroys an instance (it's only marked).
-                    collisionEvent(inst1, inst2);
-                    collisionEvent(inst2, inst1);
-                    if (dw.gen.exactCollisions || !(inst1->solid || inst2->solid)) continue;
-                    // Games with rounded boxes then move both on (the events may have turned them),
-                    // and put them back if that didn't part them.
-                    for (Instance* i : {inst1, inst2}) adaptPath(i);
-                    for (Instance* i : {inst1, inst2}) {
-                        i->x += i->hspeed;
-                        i->y += i->vspeed;
-                    }
-                    if (instancesCollide(inst1, inst1->x, inst1->y, inst2)) putBack();
+                    meet(inst1, inst2);
                 }
             }
         }
@@ -1448,8 +1629,13 @@ void Runner::updateViews() {
         double nx = c.x, ny = c.y;
         followTarget(std::floor(t->x), c.x, c.w, c.hborder, nx);
         followTarget(std::floor(t->y), c.y, c.h, c.vborder, ny);
-        nx = std::max(0.0, std::min(nx, roomWidth - c.w));
-        ny = std::max(0.0, std::min(ny, roomHeight - c.h));
+        if (dw.gen.since2022) {  // a view larger than the room ends where the room does
+            nx = std::min(std::max(0.0, nx), roomWidth - c.w);
+            ny = std::min(std::max(0.0, ny), roomHeight - c.h);
+        } else {
+            nx = std::max(0.0, std::min(nx, roomWidth - c.w));
+            ny = std::max(0.0, std::min(ny, roomHeight - c.h));
+        }
         if (c.hspeed >= 0) nx = c.x + std::max(-c.hspeed, std::min(c.hspeed, nx - c.x));
         if (c.vspeed >= 0) ny = c.y + std::max(-c.vspeed, std::min(c.vspeed, ny - c.y));
         c.x = nx;
@@ -1504,7 +1690,10 @@ bool Runner::step() {
     }
     // Once a room change (or restart / game end) is requested, the rest of the step is
     // skipped, drawing included, as in YoYo's runner (GameMaker_DoAStep).
-    auto changing = [&] { return pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded || !pendingState.empty(); };
+    auto changing = [&] {
+        settleDepths();  // after each kind of event
+        return pendingRoom >= 0 || restartPending || gameRestartPending || gameEnded || !pendingState.empty();
+    };
     [&] {
         if (dw.gen.gms2)
             for (Instance* i : snapshot()) wrapImage(i);
@@ -1550,13 +1739,21 @@ bool Runner::step() {
     if (gameRestartPending) {
         gameRestartPending = false;
         if (ui) ui->reset();
-        leaveRoom();
+        leaveRoom(true);
         for (Instance* i : instances) freeInstance(i);
         instances.clear();
         for (auto& [r, s] : savedRooms) s.physics.reset();
         for (auto& [r, s] : savedRooms)
             for (Instance* i : s.instances) delete i;
         savedRooms.clear();
+        if (dw.gen.since2022 && !dw.gen.before2024) {  // only 2024 starts again without these
+            if (audio) audio->stopAll();
+            if (gfx) {
+                gfx->color = 0xFFFFFF, gfx->alpha = 1, gfx->font = -1;
+                gfx->halign = gfx->valign = 0;
+                gfx->setBlendMode(0);
+            }
+        }
         pendingRoom = -1;
         loadRoom(dw.gen.roomOrder[0], true);
     } else if (!pendingState.empty()) {
@@ -1572,7 +1769,7 @@ bool Runner::step() {
             loadRoom(target, false);
         }
     }
-    if (gameEnded) {
+    if (gameEnded && !ignoreGameEnd) {
         for (Instance* i : snapshot()) performEvent(i, EV_OTHER, OTHER_GAME_END);
     }
     return !gameEnded;
@@ -1768,17 +1965,17 @@ LayerElement* Runner::elementById(int32_t id) {
     return it == layerElements.end() ? nullptr : &it->second;
 }
 
-int32_t Runner::addLayerElement(Layer& L, LayerElement e) {
+int32_t Runner::addLayerElement(Layer& L, LayerElement e, bool front) {
     e.id = nextElementId++;
     e.layer = L.id;
     if (L.space != Layer::Room) {  // UILayers puts it where it belongs
         L.elements.push_back(e.id);
         return layerElements.emplace(e.id, std::move(e)).first->first;
     }
-    // Instances stay at the front in the order they were added; anything else goes right after
-    // them (the intent of YoYo's AddNewElement; the C++ runner keeps instances first too).
+    // Instances stay at the front; anything else goes right after them (the intent of YoYo's
+    // AddNewElement; the C++ runner keeps instances first too).
     size_t at = 0;
-    while (at < L.elements.size()) {
+    while (!front && at < L.elements.size()) {
         const LayerElement* x = elementById(L.elements[at]);
         if (!x || x->type != ElementType::Instance) break;
         at++;
@@ -1829,7 +2026,7 @@ void Runner::takeParticlesOffLayer(int system) {
     s->element = s->layer = -1;
 }
 
-void Runner::addInstanceToLayer(Instance* inst, Layer& L) {
+void Runner::addInstanceToLayer(Instance* inst, Layer& L, bool front) {
     removeInstanceFromLayer(inst);
     LayerElement e;
     e.type = ElementType::Instance;
@@ -1837,7 +2034,8 @@ void Runner::addInstanceToLayer(Instance* inst, Layer& L) {
     inst->layer = L.id;
     inst->depth = L.depth;
     inst->uiSpace = L.space;
-    inst->layerElement = addLayerElement(L, std::move(e));
+    inst->layerElement = addLayerElement(L, std::move(e), front && dw.gen.since2022);
+    inst->drawnAt = Instance::kNoDepth;
 }
 
 void Runner::removeInstanceFromLayer(Instance* inst) {

@@ -141,8 +141,21 @@ struct Instance {
     float timelinePosition = 0, timelineSpeed = 1;
     bool timelineRunning = false, timelineLoop = false;
 
-    uint64_t createOrder = 0;  // for stable ordering
-    uint64_t withOrder = 0;    // `with` visits the highest first (Runner::reorderCarried)
+    uint64_t createOrder = 0;  // for stable ordering; from 2022 on the place in its object's list (Runner::moveToEnd)
+    uint64_t withOrder = 0;    // before 2022 `with` visits the highest first (Runner::reorderCarried)
+    double listDepth = 0;      // its depth when it was created or came to this room: 2022 lists all by it
+    mutable double boxX = 0, boxY = 0;  // where it was when its bounding box was last needed
+    uint64_t inactiveSince = 0;  // the step it was deactivated in
+    bool backAgain = false;      // activated after that step: goes to the end of the lists
+    // From 2022 on (see Runner::settleDepths): off the named layers, the depth it is drawn at and its
+    // place among those there, lowest first.
+    static constexpr int32_t kNoDepth = INT32_MIN;
+    int32_t drawnAt = kNoDepth;
+    int64_t drawOrder = 0;
+    uint64_t inactivePhase = 0;  // the event phase it was deactivated in
+    bool toSettle = false, toFront = false;  // waiting in Runner::unsettled; to draw first of its depth
+    uint32_t collideRank = 0;    // its turn in Runner::doCollisions, from 1
+    bool waiting = false;        // of the room, and its Create event is still to come
     uint64_t createdStep = 0;  // step it was created in (alarms start counting the step after)
     GMObject* structObj = nullptr;  // set when this Instance is a GMS 2.3 struct's storage
     Instance* staticParent = nullptr;  // GMS 2.3: the constructor's static scope (variable fallback)

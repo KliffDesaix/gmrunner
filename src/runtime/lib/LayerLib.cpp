@@ -593,6 +593,8 @@ bool cellAt(Runner& rt, const LayerElement& e, double px, double py, int& cx, in
 
 GMFN(layer_tilemap_get_id) {
     Layer* L = layerArg(rt, args, argc, 0);
+    // GameMaker 2022 only finds those of tile layers made in the room editor.
+    if (L && L->dynamic && rt.dw.gen.before2024) L = nullptr;
     const LayerElement* e = L ? firstOfType(rt, *L, ElementType::Tilemap) : nullptr;
     return refV(RefKind::Tilemap, e ? e->id : -1);
 }
@@ -696,7 +698,8 @@ GMFN(layer_element_move) {  // (element, layer): appended to the target layer
     if (Layer* from = rt.layerById(e->layer))
         from->elements.erase(std::remove(from->elements.begin(), from->elements.end(), e->id), from->elements.end());
     e->layer = to->id;
-    to->elements.push_back(e->id);
+    if (e->type == ElementType::Instance && rt.dw.gen.since2022) to->elements.insert(to->elements.begin(), e->id);
+    else to->elements.push_back(e->id);
     if (e->type == ElementType::Instance)
         if (Instance* inst = rt.findById(e->instance)) {
             inst->layer = to->id;

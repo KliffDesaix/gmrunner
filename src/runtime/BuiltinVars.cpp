@@ -319,8 +319,9 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
         case BV_yprevious: self->yprevious = d; return;
         case BV_xstart: self->xstart = d; return;
         case BV_ystart: self->ystart = d; return;
-        case BV_hspeed: self->setHVSpeed(d, self->vspeed); return;
-        case BV_vspeed: self->setHVSpeed(self->hspeed, d); return;
+        // (The same again changes nothing: the direction stays.)
+        case BV_hspeed: if (static_cast<float>(d) != self->hspeed) self->setHVSpeed(d, self->vspeed); return;
+        case BV_vspeed: if (static_cast<float>(d) != self->vspeed) self->setHVSpeed(self->hspeed, d); return;
         case BV_speed: self->setSpeed(d); return;
         case BV_direction: self->setSpeedDir(self->speed, d); return;
         case BV_friction: self->friction = d; return;
@@ -344,6 +345,10 @@ void setBuiltinVar(Runner& rt, Instance* self, int16_t id, int64_t index, Value 
         case BV_mask_index: self->mask = v.toInt(); return;
         case BV_depth:
             // GMS2 moves the instance off its layer to one at that depth; it is drawn by depth.
+            if (rt.dw.gen.since2022) {
+                self->depth = d;
+                if (!self->uiSpace) return rt.settleLater(self);
+            }
             if (rt.dw.gen.gms2 && self->layerElement >= 0 && d != self->depth) rt.removeInstanceFromLayer(self);
             self->depth = d;
             return;

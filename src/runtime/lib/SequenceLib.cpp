@@ -679,6 +679,7 @@ struct SequenceStore::Impl {
         Instance* in = rt.createInstance(0, 0, object, -1, false);
         if (!in) return nullptr;
         if (Layer* L = rt.layerById(layer)) rt.addInstanceToLayer(in, *L);
+        in->listDepth = in->depth;
         in->seqElement = si.element;
         in->inSequence = true;
         in->seqControlled = true;

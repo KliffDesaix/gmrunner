@@ -370,7 +370,8 @@ void PhysicsWorld::dispatchContacts() {
         if (!a || !b || a->destroyed || b->destroyed || !a->physics || !b->physics) continue;
         // The normal points from the instance to the other one.
         a->physics->contacts = b->physics->contacts = t.points;
-        for (auto& p : b->physics->contacts) p.normalX = -p.normalX, p.normalY = -p.normalY;
+        if (!rt_.dw.gen.before2024)  // (the same for both there)
+            for (auto& p : b->physics->contacts) p.normalX = -p.normalX, p.normalY = -p.normalY;
         rt_.performEvent(a, EV_COLLISION, static_cast<uint32_t>(b->object), b);
         rt_.performEvent(b, EV_COLLISION, static_cast<uint32_t>(a->object), a);
         if (a->physics) a->physics->contacts.clear();

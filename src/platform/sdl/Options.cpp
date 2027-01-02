@@ -95,6 +95,13 @@ bool parseArgs(int argc, char** argv, RunOptions& opt, std::vector<std::string>&
         else if (a == "--smoke-boot") opt.smokeBoot = atol(next().c_str());
         else if (a == "--smoke-frames") opt.smokeFrames = atol(next().c_str());
         else if (a == "--smoke-shots") opt.smokeShots = next();
+        else if (a == "--smoke-part") {
+            unsigned part = 0, parts = 0;
+            if (sscanf(next().c_str(), "%u/%u", &part, &parts) == 2 && part >= 1 && part <= parts) {
+                opt.smokePart = part - 1;
+                opt.smokeParts = parts;
+            }
+        }
         else if (a == "--seed") opt.seed = atol(next().c_str());
         else if (a == "--save-dir") opt.saveDir = next();
         else if (a == "--scale") opt.scale = atoi(next().c_str());

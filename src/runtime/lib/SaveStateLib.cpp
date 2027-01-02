@@ -24,12 +24,13 @@
 namespace gm {
 
 namespace {
-constexpr char kMagic[8] = {'g', 'm', 'R', 'S', 'a', 'v', 'e', '1'};
+constexpr char kMagic[8] = {'g', 'm', 'R', 'S', 'a', 'v', 'e', '2'};  // the last is the version: '1' had no drawing order
 }
 
 class SaveState {
 public:
     static std::vector<uint8_t> save(Runner& rt) {
+        rt.settleDepths();
         SaveState s(rt, false);
         s.all();
         std::vector<uint8_t> out(kMagic, kMagic + sizeof kMagic);
@@ -42,7 +43,8 @@ public:
     // by number.
     static bool usable(Runner& rt, const std::vector<uint8_t>& bytes) {
         uint64_t size = 0;
-        if (bytes.size() < 16 || std::memcmp(bytes.data(), kMagic, sizeof kMagic) != 0) return false;
+        if (bytes.size() < 16 || std::memcmp(bytes.data(), kMagic, sizeof kMagic - 1) != 0) return false;
+        if (bytes[7] != '1' && bytes[7] != '2') return false;
         std::memcpy(&size, bytes.data() + 8, sizeof size);
         if (size > bytes.size() - 16) return false;
         SaveState s(rt, true);
@@ -54,6 +56,7 @@ public:
         SaveState s(rt, true);
         s.in_ = bytes.data() + 16;
         s.size_ = bytes.size() - 16;
+        s.drawing_ = bytes[7] != '1';
         s.identity();
         s.clear();
         s.all(false);
@@ -469,8 +472,10 @@ private:
         io(i->timelineIndex, i->timelinePosition, i->timelineSpeed, i->timelineRunning, i->timelineLoop);
         io(i->createOrder, i->withOrder, i->layer, i->layerElement, i->persistLayer, i->seqElement, i->inSequence);
         io(i->seqControlled, i->drawnBySequence, i->wasOutside, i->uiSpace);
+        if (drawing_) io(i->drawnAt, i->drawOrder);
         variables(i->vars);
         if (!loading_) return;
+        i->listDepth = i->depth;
         if (i->object < 0 || static_cast<size_t>(i->object) >= rt_.dw.objects.size()) ok_ = false;
         if (ok_) loaded_[i->id] = i;
     }
@@ -510,6 +515,13 @@ private:
             r.instances.erase(std::remove_if(r.instances.begin(), r.instances.end(), [](Instance* i) { return i->destroyed; }),
                               r.instances.end());
         io(r.instances, r.tiles, r.roomCameras, r.views, r.backgrounds, r.layers);
+        if (drawing_) {
+            std::vector<int32_t> depths;
+            std::vector<uint64_t> orders;
+            for (auto& [depth, order] : r.depthLayers) depths.push_back(depth), orders.push_back(order);
+            io(depths, orders);
+            for (size_t d = 0; loading_ && d < depths.size() && d < orders.size(); d++) r.depthLayers[depths[d]] = orders[d];
+        }
         uint32_t n = count(r.layerElements.size());
         if (loading_) {
             // Particle elements ask for their layer.
@@ -574,6 +586,7 @@ private:
         io(r.room, r.roomWidth, r.roomHeight, r.roomSpeed, r.roomPersistent, r.roomCaption, r.bgColor, r.bgShowColor);
         io(r.viewsEnabled, r.defaultCamera, r.gameSpeed, r.tileGlobalMask, r.score, r.lives, r.health);
         io(r.nextInstanceId, r.nextLayerId, r.nextElementId, r.nextTileId, r.layerOrder, r.createCounter, r.withCounter);
+        if (drawing_) io(r.frontOrder);
         io(r.cameras);
 
         Runner::SavedRoom now;
@@ -583,6 +596,7 @@ private:
             now.tiles = r.tiles;
             now.layers = r.layers;
             now.layerElements = r.layerElements;
+            now.depthLayers = r.depthLayers;
             now.roomCameras = r.roomCameras;
             now.views = r.views;
             now.backgrounds = r.backgrounds;
@@ -608,6 +622,7 @@ private:
         r.tiles = std::move(now.tiles);
         r.layers = std::move(now.layers);
         r.layerElements = std::move(now.layerElements);
+        r.depthLayers = std::move(now.depthLayers);
         r.roomCameras = std::move(now.roomCameras);
         r.views = now.views;
         r.backgrounds = now.backgrounds;
@@ -629,6 +644,8 @@ private:
         r.savedRooms.clear();
         r.layers.clear();
         r.layerElements.clear();
+        r.depthLayers.clear();
+        r.unsettled.clear();
         if (r.ui) r.ui->reset();
         r.pendingRoom = -1;
         r.restartPending = false;
@@ -646,7 +663,7 @@ private:
     }
 
     Runner& rt_;
-    bool loading_, ok_ = true;
+    bool loading_, ok_ = true, drawing_ = true;
     std::vector<uint8_t> out_;
     const uint8_t* in_ = nullptr;
     size_t size_ = 0, at_ = 0;

@@ -73,6 +73,7 @@ struct RunOptions {
     bool smoke = false;      // --smoke: run every room headless and report problems
     long smokeBoot = 900;    // steps of normal start-up before the room tour
     long smokeFrames = 180;  // steps per room
+    size_t smokePart = 0, smokeParts = 1;  // --smoke-part I/N: every Nth room only, to share a tour between N runs
     std::string smokeShots;  // --smoke-shots DIR: also save each room's last frame and contact sheets
     std::string saveDir;
 };

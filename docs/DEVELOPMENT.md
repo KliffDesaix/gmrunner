@@ -116,7 +116,8 @@ GMR_LIST_AT=<step>              list the live instances at that step
 `--smoke` starts the game headless (fixed seed, throwaway save folder), runs its start-up,
 then enters every room for a few seconds while tapping common keys, and prints the runtime
 errors, unimplemented engine functions and warnings it hit, grouped and counted
-(`--smoke-boot N` / `--smoke-frames N` change the step counts). `--smoke-shots DIR` also saves each room's
+(`--smoke-boot N` / `--smoke-frames N` change the step counts; `--smoke-part I/N` takes every Nth room only,
+to share a long tour between N runs). `--smoke-shots DIR` also saves each room's
 last frame (named after the room showing at the time), 4x4 contact sheets of them and an index,
 for looking over a whole game at once.
 

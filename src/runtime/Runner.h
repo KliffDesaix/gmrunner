@@ -224,6 +224,26 @@ public:
     int32_t nextInstanceId = 100000;
     uint64_t createCounter = 0;
     uint64_t withCounter = 0;
+    bool someBack = false;  // some instance is backAgain
+
+    // ---- drawing order from GameMaker 2022 on
+    // What comes to a layer at run time is drawn first there, the newest first of all. Instances made
+    // at a depth, or given one, are on an unnamed layer for that depth; the first one makes it, and it
+    // stays until the room ends. Of layers of equal depth the newest is drawn first. A new depth, or
+    // coming back after a deactivation, takes effect when the events of the kind running are all done.
+    std::map<int32_t, uint64_t> depthLayers;  // depth -> the layer's place in layerOrder
+    std::vector<int32_t> unsettled;           // instances to look at, in order
+    uint64_t phase = 0;                       // counts the kinds of events done
+    int64_t frontOrder = 0;
+    void placeAtDepth(Instance* inst, bool front = true);
+    void settleLater(Instance* inst);
+    void settleDepths();
+
+    // From 2022 on no event runs any more once another room is asked for, but for the last ones.
+    bool runAnyway = false;
+    bool leavingRoom() const {
+        return pendingRoom >= 0 || restartPending || gameRestartPending || (gameEnded && !ignoreGameEnd);
+    }
 
     Instance* createInstance(double x, double y, int32_t object, int32_t id = -1, bool runCreate = true);
     void destroyInstance(Instance* inst, bool runEvent = true);
@@ -244,6 +264,8 @@ public:
     // collectTargets in the order a `with` block visits them.
     void collectWithTargets(int32_t target, Instance* self, Instance* other, std::vector<Instance*>& out);
     void reorderCarried(std::vector<Instance*> carried);
+    std::vector<Instance*> listOfAll() const;  // in the order of instance_find(all, n)
+    void moveToEnd(const std::vector<Instance*>& some);  // of their objects' lists
     template <typename F> void forEachInstanceOf(int32_t object, F&& f) {
         if (object < 0) {
             for (size_t i = 0; i < instances.size(); i++)
@@ -297,6 +319,7 @@ public:
     int32_t room = -1;
     int32_t pendingRoom = -1;
     bool restartPending = false, gameEnded = false, gameRestartPending = false;
+    bool ignoreGameEnd = false;  // --smoke goes on after game_end: no Game End events then
     double roomWidth = 0, roomHeight = 0, roomSpeed = 30;
     bool roomPersistent = false;
     std::string roomCaption;
@@ -341,11 +364,11 @@ public:
     };
     std::vector<AsyncEvent> asyncQueue;
     LayerElement* elementById(int32_t id);
-    // Adds an element to a layer as GameMaker does (instances first, in order; other elements
-    // right after them) and returns its id.
-    int32_t addLayerElement(Layer& L, LayerElement e);
+    // Adds an element to a layer as GameMaker does (instances first, other elements right after
+    // them) and returns its id.
+    int32_t addLayerElement(Layer& L, LayerElement e, bool front = false);
     void removeLayerElement(int32_t id, bool destroyInstances);
-    void addInstanceToLayer(Instance* inst, Layer& L);
+    void addInstanceToLayer(Instance* inst, Layer& L, bool front = true);  // front: only from 2022 on
     void putParticlesOnLayer(int system, Layer& L);
     void takeParticlesOffLayer(int system);
     void removeInstanceFromLayer(Instance* inst);
@@ -373,6 +396,7 @@ public:
         std::vector<Tile> tiles;
         std::vector<Layer> layers;
         std::unordered_map<int32_t, LayerElement> layerElements;
+        std::map<int32_t, uint64_t> depthLayers;
         std::vector<int32_t> roomCameras;
         std::array<View, 8> views;
         std::array<RoomBackgroundState, 8> backgrounds;
@@ -452,9 +476,11 @@ private:
     void buildEventTables();
     void prefetchRoomTextures();
     void loadRoom(int32_t r, bool first);
-    void leaveRoom();
+    void leaveRoom(bool restarting = false);
     void buildCollisionPairs();
     std::map<int32_t, std::set<int32_t>> collisionPairs;  // object -> objects it's tested against
+    std::vector<std::vector<int32_t>> collisionPartners;  // the same, both ways and with their children
+    void findCollisionPartners();
     void advanceImage(Instance* inst);
     void wrapImage(Instance* inst);
     void runInstanceCreate(Instance* inst, int32_t creationCode, int32_t preCreateCode = -1);
