@@ -245,7 +245,7 @@ GMFN(audio_get_master_gain) { return Value(A.masterGain()); }
 GMFN(audio_create_stream) { return Value(static_cast<double>(A.createStream(rt.files->readPath(S(0))))); }
 GMFN(audio_destroy_stream) { A.destroyStream(I(0)); return Value(); }
 GMFN(audio_get_name) {
-    int s = I(0);
+    int s = A.soundOf(I(0));
     if (std::string n = A.streamName(s); !n.empty()) return Value(n);
     if (s < 0 || static_cast<size_t>(s) >= rt.dw.sounds.size()) return Value("<undefined>");
     return Value(std::string(rt.dw.sounds[s].name));

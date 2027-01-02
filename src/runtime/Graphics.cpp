@@ -1522,6 +1522,37 @@ double Graphics::glyphRun(const FontRec* f, const std::u32string& line) const {
     return w;
 }
 
+// Word wrap as GameMaker 2 does it: a line takes characters while it is narrower than the width and
+// then goes back to the last space. A word too long for a line stays whole, but the text ends at a
+// character that doesn't fit on a line of its own (so nothing is left at a width of 0). Spaces at
+// the end of a wrapped line are dropped, unless there is nothing else on it (the first line aside).
+void Graphics::wrapText(const std::u32string& s, double w, const FontRec* f, std::vector<std::u32string>& lines) const {
+    const size_t n = s.size();
+    for (size_t start = 0; start < n;) {
+        size_t end = start;
+        double total = 0;
+        while (end < n && total < w && s[end] != U'\n') total += glyphRun(f, s.substr(end++, 1));
+        if (total > w) end--;
+        if (end < n && s[end] == U'\n') {
+            lines.push_back(s.substr(start, end - start));
+            start = end + 1;
+            continue;
+        }
+        if (end == start) return;
+        if (end < n && s[end] != U' ') {
+            const size_t full = end;
+            while (end > start && s[end] != U' ') end--;
+            if (end == start)
+                for (end = full; end < n && s[end] != U' ' && s[end] != U'\n';) end++;
+        }
+        size_t last = end;
+        while (last > start && s[last - 1] == U' ') last--;
+        if (last == start && start > 0) last = end;
+        lines.push_back(s.substr(start, last - start));
+        start = end + 1;
+    }
+}
+
 // GMS 1.4 text: '#' is a line break ("\#" for a literal '#'), as are CR/LF.
 void Graphics::layoutLines(const std::u32string& s, double w, double sep, const FontRec* f,
                            std::vector<std::u32string>& lines, std::vector<double>& widths, double& lineHeight) {
@@ -1542,6 +1573,20 @@ void Graphics::layoutLines(const std::u32string& s, double w, double sep, const 
         }
     }
     lineHeight = sep >= 0 ? sep : (f ? f->height : 12);
+    if (rt_.dw.gen.gms2) {
+        const bool endsWithBreak = raw.back().empty();
+        if (endsWithBreak) raw.pop_back();  // a line break at the very end starts no line
+        if (w >= 0) {
+            std::u32string joined;
+            for (auto& line : raw) joined += line + U'\n';
+            if (!joined.empty() && !endsWithBreak) joined.pop_back();
+            wrapText(joined, w, f, lines);
+        } else {
+            lines = std::move(raw);
+        }
+        for (auto& l : lines) widths.push_back(glyphRun(f, l));
+        return;
+    }
     for (auto& line : raw) {
         if (w <= 0 || glyphRun(f, line) <= w) {
             lines.push_back(line);
@@ -1589,7 +1634,7 @@ double Graphics::stringHeight(const std::string& s, double sep, double w) {
     FontRec* f = currentFont();
     if (f) bakeGlyphs(*f, text);
     layoutLines(text, w, sep, f, lines, widths, lh);
-    if (text.empty() && rt_.dw.gen.gms2) return 0;
+    if (lines.empty()) return 0;
     return lh * (lines.size() - 1) + (f ? f->height : lh);  // the last line has its own height
 }
 
@@ -1603,7 +1648,7 @@ static uint32_t mixColour(uint32_t a, uint32_t b, double t) {
 }
 
 void Graphics::drawText(double x, double y, const std::string& s, double sep, double w, double xs, double ys,
-                        double rot, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a) {
+                        double rot, uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a, bool transformed) {
     FontRec* f = currentFont();
     if (!f || !f->live) return;
     std::vector<std::u32string> lines;
@@ -1627,17 +1672,18 @@ void Graphics::drawText(double x, double y, const std::string& s, double sep, do
         double lx = halign == 1 ? -std::floor(widths[li] / 2) : (halign == 2 ? -widths[li] : 0);
         // The four corner colours belong to the line: every character takes its share of the width.
         const bool plain = c1 == c2 && c1 == c3 && c1 == c4;
-        const double start = lx;
+        double run = 0;
         uint32_t cols[4] = {packColor(c1, a), packColor(c2, a), packColor(c3, a), packColor(c4, a)};
         for (char32_t c : lines[li]) {
             auto it = f->glyphs.find(c);
             if (it == f->glyphs.end()) {
-                if (c == U' ') lx += f->spaceAdvance;
+                // A space the font doesn't have takes a share of the colours, but not when transformed.
+                if (c == U' ') lx += f->spaceAdvance, run += transformed ? 0 : f->spaceAdvance;
                 continue;
             }
             const Glyph& g = it->second;
             if (!plain && widths[li] > 0) {
-                double l = (lx - start) / widths[li], r = (lx - start + g.advance) / widths[li];
+                double l = run / widths[li], r = (run + g.advance) / widths[li];
                 cols[0] = packColor(mixColour(c1, c2, l), a), cols[1] = packColor(mixColour(c1, c2, r), a);
                 cols[2] = packColor(mixColour(c4, c3, r), a), cols[3] = packColor(mixColour(c4, c3, l), a);
             }
@@ -1668,6 +1714,7 @@ void Graphics::drawText(double x, double y, const std::string& s, double sep, do
                 }
             }
             lx += g.advance;
+            run += g.advance;
         }
         ly += lh;
     }
@@ -1771,14 +1818,39 @@ void Graphics::drawSurfaceStretched(int id, double x, double y, double w, double
     drawSurface(id, x, y, w / sw, h / sh, 0, col, a);
 }
 
-// draw_surface_tiled(_ext): copies of the surface repeated over the area being drawn (the view).
+void Graphics::visibleArea(double& x0, double& y0, double& x1, double& y1) const {
+    x0 = y0 = 0, x1 = rt_.roomWidth, y1 = rt_.roomHeight;
+    const float *v = r_.viewMatrix(), *p = r_.projMatrix();
+    double m[16];
+    for (int c = 0; c < 4; c++)
+        for (int row = 0; row < 4; row++) {
+            m[c * 4 + row] = 0;
+            for (int k = 0; k < 4; k++) m[c * 4 + row] += double(v[c * 4 + k]) * p[k * 4 + row];
+        }
+    const double det = m[0] * m[5] - m[4] * m[1];
+    if (m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] == 0 || det == 0) return;
+    const double cx = std::abs(m[15]) * (std::abs(m[5]) + std::abs(m[4])) / std::abs(det);
+    const double cy = std::abs(m[15]) * (std::abs(m[0]) + std::abs(m[1])) / std::abs(det);
+    const double mx = (m[4] * m[13] - m[5] * m[12]) / det, my = (m[1] * m[12] - m[0] * m[13]) / det;
+    x0 = mx - cx, x1 = mx + cx, y0 = my - cy, y1 = my + cy;
+}
+
+// draw_surface_tiled(_ext): copies of the surface repeated over the room (in GameMaker 1.4, over
+// the area being drawn).
 void Graphics::drawSurfaceTiled(int id, double x, double y, double xs, double ys, uint32_t col, double a) {
     if (!surfaceExists(id)) return;
     double tw = surfaceWidth(id) * std::fabs(xs), th = surfaceHeight(id) * std::fabs(ys);
-    if (tw < 1 || th < 1) return;
-    double x0 = x - std::ceil((x - projX_) / tw) * tw, y0 = y - std::ceil((y - projY_) / th) * th;
-    for (double ty = y0; ty < projY_ + projH_; ty += th)
-        for (double tx = x0; tx < projX_ + projW_; tx += tw) drawSurface(id, tx, ty, xs, ys, 0, col, a);
+    if (tw < 1 || th < 1 || (rt_.dw.gen.gms2 && (xs < 0 || ys < 0))) return;
+    double left = projX_, top = projY_, right = projX_ + projW_, bottom = projY_ + projH_;
+    double vx0 = left, vy0 = top, vx1 = right, vy1 = bottom;
+    if (rt_.dw.gen.gms2) {
+        left = top = 0, right = rt_.roomWidth, bottom = rt_.roomHeight;
+        visibleArea(vx0, vy0, vx1, vy1);
+    }
+    double x0 = x - std::ceil((x - left) / tw) * tw, y0 = y - std::ceil((y - top) / th) * th;
+    for (double ty = y0; ty < bottom; ty += th)
+        for (double tx = x0; tx < right; tx += tw)
+            if (tx + tw >= vx0 && ty + th >= vy0 && tx <= vx1 && ty <= vy1) drawSurface(id, tx, ty, xs, ys, 0, col, a);
 }
 
 void Graphics::drawSurfaceGeneral(int id, double left, double top, double w, double h, double x, double y, double xs,
@@ -1825,6 +1897,12 @@ int Graphics::surfaceGetTarget() const {
 // ---------------------------------------------------------------------------------------------
 // Frame
 
+// Where an instance off the named layers is drawn from 2022 on; puts it there if nothing has yet.
+double Graphics::depthPlace(Instance* i) {
+    if (i->drawnAt == Instance::kNoDepth) rt_.placeAtDepth(i);
+    return i->drawnAt;
+}
+
 void Graphics::runDrawEvent(uint32_t subtype, bool sortedByDepth) {
     if (!drawEventsEnabled) return;
     if (rt_.dw.gen.gms2 && !rt_.layers.empty()) {
@@ -1832,24 +1910,27 @@ void Graphics::runDrawEvent(uint32_t subtype, bool sortedByDepth) {
         // instances that left their layer (depth set directly) are placed by depth among them.
         struct Item {
             double depth;
-            int kind;  // 0 instance, 3 layer
+            int kind;  // 0 instance, 3 layer (or what shares its place: see depthPlace)
             uint64_t order;
             Instance* inst;
             int32_t layer;
+            int64_t among = 0;
         };
         std::vector<Item> items;
         for (Instance* i : rt_.instances)
-            if (Runner::live(i) && i->visible && i->layerElement < 0 && rt_.findHandler(i->object, EV_DRAW, subtype))
-                items.push_back({i->depth, 0, i->createOrder, i, -1});
+            if (Runner::live(i) && i->visible && i->layerElement < 0 && rt_.findHandler(i->object, EV_DRAW, subtype)) {
+                if (rt_.dw.gen.since2022) items.push_back({depthPlace(i), 3, ~rt_.depthLayers[i->drawnAt], i, -1, i->drawOrder});
+                else items.push_back({i->depth, 0, i->createOrder, i, -1});
+            }
         for (const Layer& L : rt_.layers)
             if (L.visible && L.space != Layer::Gui) items.push_back({L.depth, 3, ~L.order, nullptr, L.id});
         std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
             if (a.depth != b.depth) return a.depth > b.depth;
             if (a.kind != b.kind) return a.kind > b.kind;
-            return a.order < b.order;
+            return a.order != b.order ? a.order < b.order : a.among < b.among;
         });
         for (auto& it : items) {
-            if (it.kind == 3) {
+            if (!it.inst) {
                 drawLayer(it.layer, subtype);
             } else if (Runner::live(it.inst) && it.inst->visible) {
                 rt_.performEvent(it.inst, EV_DRAW, subtype);
@@ -2257,12 +2338,16 @@ void Graphics::drawRoomPass() {
         void* ptr;
         int index;
         int32_t layer = -1;
+        int64_t among = 0;
     };
     std::vector<Item> items;
     items.reserve(rt_.instances.size() + rt_.tiles.size());
     // Instances on a GMS2 layer are drawn by it; the rest on their own, by depth.
     for (Instance* i : rt_.instances)
-        if (Runner::live(i) && i->visible && i->layerElement < 0) items.push_back({i->depth, 0, i->createOrder, i, 0});
+        if (Runner::live(i) && i->visible && i->layerElement < 0) {
+            if (rt_.dw.gen.since2022) items.push_back({depthPlace(i), 3, ~rt_.depthLayers[i->drawnAt], i, 0, -1, i->drawOrder});
+            else items.push_back({i->depth, 0, i->createOrder, i, 0});
+        }
     for (size_t t = 0; t < rt_.tiles.size(); t++)
         if (rt_.tiles[t].visible) items.push_back({rt_.tiles[t].depth, 1, t, nullptr, static_cast<int>(t)});
     // Layers of equal depth: the later one is drawn first (GameMaker's sorted layer list).
@@ -2279,11 +2364,11 @@ void Graphics::drawRoomPass() {
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         if (a.depth != b.depth) return a.depth > b.depth;
         if (a.kind != b.kind) return a.kind > b.kind;
-        return a.order < b.order;
+        return a.order != b.order ? a.order < b.order : a.among < b.among;
     });
     for (auto& it : items) {
         if (mode3d) drawZ = std::max(-16000.0, std::min(16000.0, it.depth));
-        if (it.kind == 0) {
+        if (it.ptr) {
             Instance* inst = static_cast<Instance*>(it.ptr);
             if (!Runner::live(inst) || !inst->visible) continue;
             if (!rt_.performEvent(inst, EV_DRAW, DRAW_NORMAL)) drawSelf(inst);

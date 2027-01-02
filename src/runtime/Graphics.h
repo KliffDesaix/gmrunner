@@ -67,6 +67,11 @@ public:
     int presentRotation = 0;  // 0 or 90/270 for vertical (TATE) handheld play
     bool readBackbuffer(std::vector<uint8_t>& rgba, int& w, int& h);
     int32_t cursorSprite = -1;  // drawn at the mouse, over everything else (cursor_sprite)
+    // The area the current view and projection show (the room's with a perspective).
+    void visibleArea(double& x0, double& y0, double& x1, double& y1) const;
+    bool guiMaximized() const { return guiScaleX_ > 0; }
+    double guiScaleX() const { return guiScaleX_; }
+    double guiScaleY() const { return guiScaleY_; }
     bool drawingGui() const { return drawingGui_; }  // from the first Draw GUI event to the last
 
     // ---- draw state
@@ -227,7 +232,7 @@ public:
     void deleteFont(int font);
     void moveFont(int from, int to);  // font_replace: `to` becomes the font just added  // font_delete: fonts added at runtime only
     void drawText(double x, double y, const std::string& s, double sep, double w, double xs, double ys, double rot,
-                  uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a);
+                  uint32_t c1, uint32_t c2, uint32_t c3, uint32_t c4, double a, bool transformed = false);
     double stringWidth(const std::string& s, double sep = -1, double w = -1);
     double stringHeight(const std::string& s, double sep = -1, double w = -1);
 
@@ -417,6 +422,7 @@ private:
     void drawRoomBackgrounds(bool foreground);
     void drawTile(const struct Tile& t);
     void runDrawEvent(uint32_t subtype, bool sortedByDepth);
+    double depthPlace(Instance* i);
     void ensureBackbuffer();
     void ensureAppSurface();
     void loadFonts();
@@ -427,6 +433,7 @@ private:
     uint32_t ttfTexture(TtfFont& t);                        // its atlas, uploaded when it changed
     void layoutLines(const std::u32string& s, double w, double sep, const FontRec* f, std::vector<std::u32string>& lines,
                      std::vector<double>& widths, double& lineHeight);
+    void wrapText(const std::u32string& s, double w, const FontRec* f, std::vector<std::u32string>& lines) const;
     double glyphRun(const FontRec* f, const std::u32string& line) const;
     void opaqueColumns(int tpag, int& first, int& last);
 

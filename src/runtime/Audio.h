@@ -92,6 +92,7 @@ public:
     void syncDestroy(int group);
     void stop(int idOrSound);
     void stopAll();
+    int soundOf(int x);  // the sound that an instance plays; a sound itself
     bool isPlaying(int idOrSound);
     bool exists(int sound) const;
     void pause(int idOrSound, bool paused);
@@ -125,6 +126,7 @@ private:
         int channels = 0, rate = 0;
         double gain = 1, gainTarget = 1, gainStep = 0;
         double pitch = 1;
+        double start = 0;  // where new instances start (audio_sound_set_track_position on the sound)
         double loopStart = 0, loopEnd = 0;  // seconds; an end of 0 means the end of the sound
     };
     struct Group {

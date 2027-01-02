@@ -350,6 +350,7 @@ void ParticleStore::handle(int sys, int em) {
             list()->erase(list()->begin() + static_cast<long>(i));
             if (t) {
                 int numb = t->deathNumber;
+                if (numb < 0 && rt.dw.gen.before2024) numb = 0;  // 2022 takes no chances here
                 if (numb < 0) numb = static_cast<int>(random(-numb)) == 0 ? 1 : 0;
                 if (numb > 0) emit(sys, em, px, py, t->deathType, numb);
             }

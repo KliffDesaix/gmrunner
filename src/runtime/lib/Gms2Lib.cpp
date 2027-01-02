@@ -363,7 +363,11 @@ static std::vector<Value>* row(const Value& v) {
     return &a->rows[0];
 }
 // Arrays passed to functions are modified in place (they're references in GMS2).
-GMFN(array_length) { auto* r = row(ARG(0)); return Value(r ? static_cast<double>(r->size()) : 0.0); }
+GMFN(array_length) {
+    auto* r = row(ARG(0));
+    if (!r && rt.dw.gen.before2024) return Value();
+    return Value(r ? static_cast<double>(r->size()) : 0.0);
+}
 GMFN(array_get) {
     auto* r = row(ARG(0));
     int i = I(1);
@@ -451,6 +455,7 @@ GMFN(array_last) { auto* r = row(ARG(0)); return r && !r->empty() ? r->back() : 
 // optional struct's variables are copied in (built-ins through their setters, methods bound to
 // the struct rebound to the instance), then Create.
 static void createWithVars(Runner& rt, Instance* inst, Instance* creator, const Value& vars) {
+    inst->listDepth = inst->depth;
     rt.performEvent(inst, EV_PRECREATE, 0, creator);
     if (GMObject* o = vars.obj()) {
         o->inst->vars.forEachInOrder([&](int32_t id, const Value& v) {
@@ -472,6 +477,7 @@ GMFN(instance_create_depth) {
     Instance* inst = rt.createInstance(D(0), D(1), I(3), -1, false);
     if (!inst) return Value(-4.0);
     inst->depth = D(2);
+    if (rt.dw.gen.since2022) rt.placeAtDepth(inst);
     createWithVars(rt, inst, self, ARG(4));
     return refV(RefKind::Instance, inst->id);
 }
@@ -562,7 +568,11 @@ static Camera* cam(Runner& rt, int id) {
     if (id < 0 || static_cast<size_t>(id) >= rt.cameras.size() || !rt.cameras[id].live) return nullptr;
     return &rt.cameras[id];
 }
-GMFN(camera_create) { return Value(static_cast<double>(rt.createCamera(Camera()))); }
+GMFN(camera_create) {
+    Camera c;
+    if (rt.dw.gen.since2022) c.hspeed = c.vspeed = 0;
+    return Value(static_cast<double>(rt.createCamera(c)));
+}
 GMFN(camera_create_view) {
     Camera c;
     c.x = D(0);
@@ -608,11 +618,11 @@ GMFN(room_set_camera) {
     }
     return Value();
 }
-GMFN(camera_get_view_x) { Camera* c = cam(rt, I(0)); return Value(c ? c->x : 0.0); }
-GMFN(camera_get_view_y) { Camera* c = cam(rt, I(0)); return Value(c ? c->y : 0.0); }
-GMFN(camera_get_view_width) { Camera* c = cam(rt, I(0)); return Value(c ? c->w : 0.0); }
-GMFN(camera_get_view_height) { Camera* c = cam(rt, I(0)); return Value(c ? c->h : 0.0); }
-GMFN(camera_get_view_angle) { Camera* c = cam(rt, I(0)); return Value(c ? c->angle : 0.0); }
+GMFN(camera_get_view_x) { Camera* c = cam(rt, I(0)); return Value(c ? c->x : -1.0); }
+GMFN(camera_get_view_y) { Camera* c = cam(rt, I(0)); return Value(c ? c->y : -1.0); }
+GMFN(camera_get_view_width) { Camera* c = cam(rt, I(0)); return Value(c ? c->w : -1.0); }
+GMFN(camera_get_view_height) { Camera* c = cam(rt, I(0)); return Value(c ? c->h : -1.0); }
+GMFN(camera_get_view_angle) { Camera* c = cam(rt, I(0)); return Value(c ? c->angle : -1.0); }
 GMFN(camera_get_view_target) { Camera* c = cam(rt, I(0)); return Value(c ? static_cast<double>(c->object) : -1.0); }
 GMFN(camera_set_view_pos) { if (Camera* c = cam(rt, I(0))) c->customView = c->customProj = false, c->x = D(1), c->y = D(2); return Value(); }
 GMFN(camera_set_view_size) { if (Camera* c = cam(rt, I(0))) c->customView = c->customProj = false, c->w = D(1), c->h = D(2); return Value(); }
@@ -782,11 +792,11 @@ GMFN(font_get_size) {
 // Drawing variants
 
 GMFN(draw_text_transformed_color) {
-    G.drawText(D(0), D(1), ARG(2).toString(), -1, -1, D(3), D(4), D(5), C(6), C(7), C(8), C(9), D(10));
+    G.drawText(D(0), D(1), ARG(2).toString(), -1, -1, D(3), D(4), D(5), C(6), C(7), C(8), C(9), D(10), true);
     return Value();
 }
 GMFN(draw_text_ext_transformed_color) {
-    G.drawText(D(0), D(1), ARG(2).toString(), D(3), D(4), D(5), D(6), D(7), C(8), C(9), C(10), C(11), D(12));
+    G.drawText(D(0), D(1), ARG(2).toString(), D(3), D(4), D(5), D(6), D(7), C(8), C(9), C(10), C(11), D(12), true);
     return Value();
 }
 static void spriteTiled(Runner& rt, int spr, double sub, double x, double y, double xs, double ys, uint32_t col, double a) {
@@ -794,15 +804,18 @@ static void spriteTiled(Runner& rt, int spr, double sub, double x, double y, dou
     const Sprite& sp = rt.dw.sprites[spr];
     double tw = sp.width * std::fabs(xs), th = sp.height * std::fabs(ys);
     if (tw < 1 || th < 1) return;
-    double vx, vy, vw, vh;
-    // Tile across the whole room (cheap enough for the rooms games use this in).
-    vx = 0;
-    vy = 0;
-    vw = rt.roomWidth;
-    vh = rt.roomHeight;
+    double vx = 0, vy = 0, right = rt.roomWidth, bottom = rt.roomHeight;
+    if (rt.dw.gen.gms2) G.visibleArea(vx, vy, right, bottom);
+    // What the texture page cuts off on the left and above isn't mirrored along.
+    if (int tp = G.spriteFrame(spr, sub); tp >= 0 && rt.dw.gen.gms2) {
+        if (xs < 0) x -= 2 * rt.dw.tpag[tp].tgtX * xs;
+        if (ys < 0) y -= 2 * rt.dw.tpag[tp].tgtY * ys;
+    }
     double x0 = x - std::ceil((x - vx) / tw) * tw, y0 = y - std::ceil((y - vy) / th) * th;
-    for (double ty = y0; ty < vy + vh; ty += th)
-        for (double tx = x0; tx < vx + vw; tx += tw)
+    if (xs < 0) right += tw;
+    if (ys < 0) bottom += th;
+    for (double ty = y0; ty < bottom; ty += th)
+        for (double tx = x0; tx < right; tx += tw)
             G.drawSprite(spr, sub, tx + sp.originX * xs, ty + sp.originY * ys, xs, ys, 0, col, a);
 }
 GMFN(draw_sprite_tiled) {
@@ -1021,22 +1034,24 @@ GMFN(path_get_speed) {
     pathPoint(rt, I(0), D(1), x, y, sp);
     return Value(sp);
 }
-// draw_path(path, x, y, absolute): lines through round(length / 4) samples, offset so the path
-// starts at (x, y) unless absolute.
+// draw_path(path, x, y, absolute): a line through points at i / n of the path, n being a quarter of
+// its length, offset so the path starts at (x, y) unless absolute. As in GameMaker's runners the last
+// one is at (n - 1) / n, short of the end.
 GMFN(draw_path) {
     const Path* p = rt.pathAt(I(0));
     if (!p) return Value();
     double x0 = 0, y0 = 0, sp = 0;
     pathPoint(rt, I(0), 0, x0, y0, sp);
-    double ox = B(3) ? 0 : I(1) - x0, oy = B(3) ? 0 : I(2) - y0;
+    double ox = B(3) ? 0 : D(1) - x0, oy = B(3) ? 0 : D(2) - y0;
     int steps = static_cast<int>(std::round(pathLength(rt, I(0)) / 4.0));
+    std::vector<Vertex> v;
     for (int i = 0; i < steps; i++) {
-        double ax, ay, bx, by;
-        pathPoint(rt, I(0), static_cast<double>(i) / steps, ax, ay, sp);
-        pathPoint(rt, I(0), static_cast<double>(i + 1) / steps, bx, by, sp);
-        G.drawLine(std::trunc(ox + ax), std::trunc(oy + ay), std::trunc(ox + bx), std::trunc(oy + by), 1, G.color,
-                   G.color, G.alpha);
+        double x, y;
+        pathPoint(rt, I(0), static_cast<double>(i) / steps, x, y, sp);
+        v.push_back({static_cast<float>(ox + x), static_cast<float>(oy + y), static_cast<float>(G.drawZ),
+                     packColor(G.color, G.alpha), 0, 0});
     }
+    if (v.size() > 1) G.drawPolyline(v);
     return Value();
 }
 
@@ -1111,14 +1126,14 @@ GMFN(mp_grid_add_instances) {  // every cell the bounding box touches, or with p
     }
     return Value();
 }
-GMFN(mp_grid_draw) {  // free cells green, blocked cells red, at the draw alpha
+GMFN(mp_grid_draw) {  // free cells c_green, blocked cells c_red, at the draw alpha
     MpGrid* g = grid(I(0));
     if (!g) return Value();
     for (int y = 0; y < g->vcells; y++)
         for (int x = 0; x < g->hcells; x++) {
-            uint32_t c = g->blocked[static_cast<size_t>(y) * g->hcells + x] ? 0x0000FF : 0x00FF00;
+            uint32_t c = g->blocked[static_cast<size_t>(y) * g->hcells + x] ? 0x0000FF : 0x008000;
             double x1 = std::trunc(g->left + x * g->cw), y1 = std::trunc(g->top + y * g->ch);
-            G.drawRect(x1, y1, x1 + g->cw - 1, y1 + g->ch - 1, false, c, c, c, c, G.alpha);
+            G.drawRect(x1, y1, x1 + g->cw, y1 + g->ch, false, c, c, c, c, G.alpha);
         }
     return Value();
 }

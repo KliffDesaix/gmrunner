@@ -308,7 +308,18 @@ GMFN(draw_surface_part_ext) {
 GMFN(draw_surface_stretched) { G.drawSurfaceStretched(I(0), D(1), D(2), D(3), D(4), 0xFFFFFF, G.alpha); return Value(); }
 GMFN(draw_surface_stretched_ext) { G.drawSurfaceStretched(I(0), D(1), D(2), D(3), D(4), C(5), D(6)); return Value(); }
 GMFN(draw_surface_tiled) { G.drawSurfaceTiled(I(0), D(1), D(2), 1, 1, 0xFFFFFF, G.alpha); return Value(); }
-GMFN(draw_surface_tiled_ext) { G.drawSurfaceTiled(I(0), D(1), D(2), D(3), D(4), C(5), D(6)); return Value(); }
+GMFN(draw_surface_tiled_ext) {
+    uint32_t col = C(5);
+    double a = D(6);
+    // GameMaker for Windows before 2024 takes the colour's red and blue the other way round here,
+    // and rounds the alpha instead of cutting it off.
+    if (rt.dw.gen.before2024 && rt.dw.gen.windowsShapes) {
+        col = (col & 0x00FF00) | (col >> 16 & 0xFF) | (col & 0xFF) << 16;
+        a = (std::nearbyint(std::clamp(static_cast<float>(a), 0.0f, 1.0f) * 255.0f) + 0.5) / 255.0;
+    }
+    G.drawSurfaceTiled(I(0), D(1), D(2), D(3), D(4), col, a);
+    return Value();
+}
 GMFN(draw_surface_general) {  // (id, left, top, w, h, x, y, xscale, yscale, rot, c1, c2, c3, c4, alpha)
     const uint32_t cols[4] = {C(10), C(11), C(12), C(13)};
     G.drawSurfaceGeneral(I(0), D(1), D(2), D(3), D(4), D(5), D(6), D(7), D(8), D(9), cols, D(14));
@@ -459,8 +470,12 @@ GMFN(display_get_height) { return Value(static_cast<double>(rt.platform.displayH
 GMFN(display_get_orientation) {
     return Value(rt.platform.displayHeight() > rt.platform.displayWidth() ? 2.0 : 0.0);
 }
-GMFN(display_get_gui_width) { return Value(G.guiWidth()); }
-GMFN(display_get_gui_height) { return Value(G.guiHeight()); }
+// 2022 doesn't count the scale of display_set_gui_maximise here.
+static double guiUnscaled(Runner& rt, double size, double scale) {
+    return G.guiMaximized() && rt.dw.gen.before2024 ? size * scale : size;
+}
+GMFN(display_get_gui_width) { return Value(guiUnscaled(rt, G.guiWidth(), G.guiScaleX())); }
+GMFN(display_get_gui_height) { return Value(guiUnscaled(rt, G.guiHeight(), G.guiScaleY())); }
 GMFN(display_set_gui_size) { G.setGuiSize(D(0), D(1)); return Value(); }
 GMFN(display_set_gui_maximize) {  // ([xscale], [yscale], [xoffset], [yoffset])
     G.setGuiMaximize(argc > 0 ? D(0) : 1, argc > 1 ? D(1) : 1, argc > 2 ? D(2) : 0, argc > 3 ? D(3) : 0);

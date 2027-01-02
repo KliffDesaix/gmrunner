@@ -536,7 +536,9 @@ int Audio::play(int sound, double priority, bool loop, const PlayParams& params)
         v->loopEndFrames = static_cast<int64_t>(a->loopEnd * src->rate);
     }
     v->src = std::move(src);
-    if (params.offset > 0) v->seekFrames(static_cast<int64_t>(params.offset * v->src->rate));
+    double offset = params.offset;
+    if (Asset* a = asset(sound); a && offset <= 0) offset = a->start;
+    if (offset > 0) v->seekFrames(static_cast<int64_t>(offset * v->src->rate));
     updateSpatial(*v);
     std::lock_guard<std::mutex> lock(mu_);
     if (voices_.size() >= 128) {
@@ -624,7 +626,8 @@ double Audio::getGain(int x) {
 
 void Audio::setPitch(int x, double pitch) {
     std::lock_guard<std::mutex> lock(mu_);
-    pitch = std::max(0.01, pitch);
+    if (rt_.dw.gen.since2022) pitch = std::clamp(pitch, 1.0 / 256, rt_.dw.gen.before2024 ? 256.0 : 1e9);
+    else pitch = std::max(0.01, pitch);
     if (x >= kFirstVoiceId) {
         if (Voice* v = voice(x)) v->pitch = pitch;
     } else if (Asset* a = asset(x)) {
@@ -642,9 +645,16 @@ double Audio::getPitch(int x) {
     return a ? a->pitch : 1;
 }
 
+int Audio::soundOf(int x) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Voice* v = x >= kFirstVoiceId ? voice(x) : nullptr;
+    return v ? v->sound : x;
+}
+
 double Audio::getPosition(int id) {
     std::lock_guard<std::mutex> lock(mu_);
     Voice* v = id >= kFirstVoiceId ? voice(id) : nullptr;
+    if (Asset* a = id < kFirstVoiceId && rt_.dw.gen.since2022 ? asset(id) : nullptr) return a->start;
     if (!v) {
         for (auto& w : voices_)
             if (w->sound == id) v = w.get();
@@ -655,16 +665,24 @@ double Audio::getPosition(int id) {
 
 void Audio::setPosition(int id, double seconds) {
     std::lock_guard<std::mutex> lock(mu_);
+    seconds = std::max(0.0, seconds);
+    if (Asset* a = id < kFirstVoiceId && rt_.dw.gen.since2022 ? asset(id) : nullptr) {
+        a->start = seconds;  // what plays already goes on
+        return;
+    }
     for (auto& v : voices_)
-        if ((id >= kFirstVoiceId ? v->id == id : v->sound == id) && v->src)
-            v->seekFrames(static_cast<int64_t>(seconds * v->src->rate));
+        if ((id >= kFirstVoiceId ? v->id == id : v->sound == id) && v->src) {
+            int64_t frame = static_cast<int64_t>(seconds * v->src->rate);
+            if (rt_.dw.gen.since2022 && v->src->length > 0) frame = std::min<int64_t>(frame, v->src->length);
+            v->seekFrames(frame);
+        }
 }
 
 double Audio::soundLength(int sound) {
     if (sound >= kFirstVoiceId) {  // a playing instance: the length of the sound it plays
         std::lock_guard<std::mutex> lock(mu_);
         Voice* v = voice(sound);
-        if (!v) return 0;
+        if (!v) return rt_.dw.gen.since2022 ? -1 : 0;
         if (v->src && v->src->rate > 0) return static_cast<double>(v->src->length) / v->src->rate;
         sound = v->sound;
     }
